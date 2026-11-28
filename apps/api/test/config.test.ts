@@ -17,11 +17,26 @@ test("loads safe defaults and validates the MongoDB URI and web origin", () => {
   assert.equal(config.mongoServerSelectionTimeoutMs, 5000);
   assert.equal(config.mediaStorageProvider, "unconfigured");
   assert.equal(config.cloudinaryPrivateDeliveryVerified, false);
+  assert.equal(config.paymentsEnabled, false);
+  assert.equal(config.platformFeeBps, 0);
   assert.equal(config.webOrigin, "http://localhost:5173");
   assert.equal(config.sessionIdleTimeoutSeconds, 1800);
   assert.equal(config.platformAdminMfaMaxAgeSeconds, 43200);
   assert.equal(config.platformAdminSensitiveMfaMaxAgeSeconds, 300);
   assert.equal(config.mfaEncryptionKey.length, 32);
+});
+
+test("payments are disabled by default and expose test credentials only when explicitly enabled", () => {
+  const disabled = loadConfig({ ...validEnvironment, RAZORPAY_KEY_SECRET: "must-not-be-exposed" });
+  assert.equal(disabled.paymentsEnabled, false);
+  assert.equal(disabled.razorpayKeySecret, undefined);
+  assert.equal(loadConfig({ ...validEnvironment, PLATFORM_FEE_BPS: "1250" }).platformFeeBps, 1250);
+  assert.throws(() => loadConfig({ ...validEnvironment, PAYMENTS_ENABLED: "true", RAZORPAY_KEY_ID: "rzp_test_key" }), (error: unknown) => error instanceof ConfigurationError && /PAYMENTS_ENABLED/.test(error.message));
+  const enabled = loadConfig({ ...validEnvironment, PAYMENTS_ENABLED: "true", RAZORPAY_MODE: "test", RAZORPAY_KEY_ID: "rzp_test_key", RAZORPAY_KEY_SECRET: "private-test-secret", RAZORPAY_WEBHOOK_SECRET: "private-webhook-secret" });
+  assert.equal(enabled.paymentsEnabled, true);
+  assert.equal(enabled.razorpayKeyId, "rzp_test_key");
+  assert.throws(() => loadConfig({ ...validEnvironment, RAZORPAY_MODE: "live" }), (error: unknown) => error instanceof ConfigurationError && /RAZORPAY_MODE/.test(error.message));
+  assert.throws(() => loadConfig({ ...validEnvironment, PLATFORM_FEE_BPS: "2501" }), (error: unknown) => error instanceof ConfigurationError && /PLATFORM_FEE_BPS/.test(error.message));
 });
 
 test("rejects malformed values without including secret values in the error", () => {

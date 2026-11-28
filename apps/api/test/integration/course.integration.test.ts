@@ -15,12 +15,30 @@ import { OrganizationMembershipModel } from "../../src/models/organization-membe
 import { OrganizationModel } from "../../src/models/organization.model.js";
 import { UserModel } from "../../src/models/user.model.js";
 import { UserCredentialModel } from "../../src/models/user-credential.model.js";
+import { AssessmentModel } from "../../src/models/assessment.model.js";
+import { AssessmentQuestionModel } from "../../src/models/assessment-question.model.js";
+import { AssessmentAttemptModel } from "../../src/models/assessment-attempt.model.js";
+import { AssessmentAnswerModel } from "../../src/models/assessment-answer.model.js";
+import { CertificateModel } from "../../src/models/certificate.model.js";
+import { CourseCompletionModel } from "../../src/models/course-completion.model.js";
+import { CartItemModel } from "../../src/models/cart-item.model.js";
+import { CouponModel } from "../../src/models/coupon.model.js";
+import { CouponRedemptionModel } from "../../src/models/coupon-redemption.model.js";
+import { OrderModel } from "../../src/models/order.model.js";
+import { PaymentModel } from "../../src/models/payment.model.js";
+import { RefundModel } from "../../src/models/refund.model.js";
+import { WebhookEventModel } from "../../src/models/webhook-event.model.js";
 import { createApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config/env.js";
 import { sha256 } from "../../src/services/session.service.js";
 import { accessLesson, archiveCourse, completeLesson, createCourse, createLesson, createSection, deleteLesson, deleteSection, enrollInCourse, getMyEnrollment, getPublishedCourse, listCourseDiscovery, listManagedCourses, listMyEnrollments, moveLesson, publishCourse, recordVideoProgress, reorderLessons, reorderSections, updateLesson, updateSection } from "../../src/services/course.service.js";
 import { createLessonMediaUploadGrant, createStudentMediaAccess, deleteLessonMediaAsset, uploadAndVerifyLessonMedia } from "../../src/services/media.service.js";
 import { setPrivateAssetStorageProvider, UnconfiguredPrivateAssetStorage, type PrivateAssetStorageProvider, type PrivateUploadRequest, type ProviderAsset } from "../../src/services/private-asset-storage.service.js";
+import { createAssessment, finalizeGrading, getAttempt, gradeAnswer, instructorSubmission, listStudentAssessments, publishAssessment, saveAnswer, saveQuestion, startAttempt, studentAttemptHistory, submitAttempt } from "../../src/services/assessment.service.js";
+import { certificatePdf, recalculateCourseCompletion, revokeCourseCertificate, studentCertificates, verifyCertificate } from "../../src/services/certificate.service.js";
+import { processRazorpayWebhook } from "../../src/services/payment.service.js";
+import { createHmac } from "node:crypto";
+import { CommunityMembershipModel, CommunityModel, ConversationMemberModel, ConversationModel, SocialCommentModel, SocialMessageModel, SocialNotificationModel, SocialNotificationPreferenceModel, SocialPostModel, SocialProfileModel, SocialRelationModel, SocialReportModel } from "../../src/models/community.model.js";
 
 const uri = process.env.LMS_INTEGRATION_MONGODB_URI;
 if (!uri) throw new Error("LMS_INTEGRATION_MONGODB_URI must explicitly point to the isolated test replica set.");
@@ -29,6 +47,7 @@ if (!(parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || pars
 const runId = randomUUID(); const userIds: Types.ObjectId[] = []; const orgIds: Types.ObjectId[] = []; const courseIds: Types.ObjectId[] = [];
 const csrfToken = "a".repeat(40);
 const testConfig = loadConfig({ NODE_ENV: "test", MONGODB_URI: uri, WEB_ORIGIN: "http://localhost:5173", MFA_ENCRYPTION_KEY: Buffer.alloc(32, 11).toString("base64url") });
+const testPaymentConfig = loadConfig({ NODE_ENV: "test", MONGODB_URI: uri, WEB_ORIGIN: "http://localhost:5173", MFA_ENCRYPTION_KEY: Buffer.alloc(32, 11).toString("base64url"), PAYMENTS_ENABLED: "true", RAZORPAY_MODE: "test", RAZORPAY_KEY_ID: "rzp_test_integration", RAZORPAY_KEY_SECRET: "integration-only-key", RAZORPAY_WEBHOOK_SECRET: "integration-only-webhook" });
 class IntegrationMediaProvider implements PrivateAssetStorageProvider {
   readonly deletions: string[] = [];
   reuseAssetId = false;
@@ -74,15 +93,20 @@ async function startApi() {
     close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())),
   };
 }
+const paymentOrderIds: Types.ObjectId[] = []; const paymentIds: Types.ObjectId[] = []; const webhookIds: string[] = [];
 before(async () => {
   await mongoose.connect(uri!, { autoIndex: false });
-  await Promise.all([UserModel.createIndexes(), UserCredentialModel.createIndexes(), OrganizationModel.createIndexes(), OrganizationMembershipModel.createIndexes(), CourseModel.createIndexes(), LessonModel.createIndexes(), EnrollmentModel.createIndexes(), LessonProgressModel.createIndexes(), AuditEventModel.createIndexes(), MediaAssetModel.createIndexes(), MediaUploadIntentModel.createIndexes()]);
+  await Promise.all([UserModel.createIndexes(), UserCredentialModel.createIndexes(), OrganizationModel.createIndexes(), OrganizationMembershipModel.createIndexes(), CourseModel.createIndexes(), LessonModel.createIndexes(), EnrollmentModel.createIndexes(), LessonProgressModel.createIndexes(), AuditEventModel.createIndexes(), MediaAssetModel.createIndexes(), MediaUploadIntentModel.createIndexes(), AssessmentModel.createIndexes(), AssessmentQuestionModel.createIndexes(), AssessmentAttemptModel.createIndexes(), AssessmentAnswerModel.createIndexes(), CertificateModel.createIndexes(), CourseCompletionModel.createIndexes(), CartItemModel.createIndexes(), CouponModel.createIndexes(), CouponRedemptionModel.createIndexes(), OrderModel.createIndexes(), PaymentModel.createIndexes(), RefundModel.createIndexes(), WebhookEventModel.createIndexes(), SocialProfileModel.createIndexes(), SocialRelationModel.createIndexes(), SocialPostModel.createIndexes(), SocialCommentModel.createIndexes(), CommunityModel.createIndexes(), CommunityMembershipModel.createIndexes(), ConversationModel.createIndexes(), ConversationMemberModel.createIndexes(), SocialMessageModel.createIndexes(), SocialNotificationModel.createIndexes(), SocialNotificationPreferenceModel.createIndexes(), SocialReportModel.createIndexes()]);
 });
 afterEach(async () => {
+  if (paymentOrderIds.length) await Promise.all([OrderModel.deleteMany({ _id: { $in: paymentOrderIds } }), CouponRedemptionModel.deleteMany({ orderId: { $in: paymentOrderIds } }), RefundModel.deleteMany({ orderId: { $in: paymentOrderIds } })]);
+  if (paymentIds.length) await PaymentModel.deleteMany({ _id: { $in: paymentIds } });
+  if (userIds.length) { const ownedCommunities = await CommunityModel.find({ ownerId: { $in: userIds } }).distinct("_id"); const conversations = await ConversationMemberModel.find({ userId: { $in: userIds } }).distinct("conversationId"); await Promise.all([SocialProfileModel.deleteMany({ userId: { $in: userIds } }), SocialRelationModel.deleteMany({ $or: [{ fromUserId: { $in: userIds } }, { toUserId: { $in: userIds } }] }), SocialPostModel.deleteMany({ authorId: { $in: userIds } }), SocialCommentModel.deleteMany({ authorId: { $in: userIds } }), CommunityMembershipModel.deleteMany({ $or: [{ userId: { $in: userIds } }, { communityId: { $in: ownedCommunities } }] }), CommunityModel.deleteMany({ _id: { $in: ownedCommunities } }), ConversationMemberModel.deleteMany({ $or: [{ userId: { $in: userIds } }, { conversationId: { $in: conversations } }] }), ConversationModel.deleteMany({ _id: { $in: conversations } }), SocialMessageModel.deleteMany({ conversationId: { $in: conversations } }), SocialNotificationModel.deleteMany({ $or: [{ userId: { $in: userIds } }, { actorId: { $in: userIds } }] }), SocialNotificationPreferenceModel.deleteMany({ userId: { $in: userIds } }), SocialReportModel.deleteMany({ reporterId: { $in: userIds } })]); }
+  if (webhookIds.length) await WebhookEventModel.deleteMany({ eventId: { $in: webhookIds } });
   if (orgIds.length) await Promise.all([OrganizationMembershipModel.deleteMany({ tenantId: { $in: orgIds } }), OrganizationModel.deleteMany({ _id: { $in: orgIds } })]);
-  if (courseIds.length) await Promise.all([CourseModel.deleteMany({ _id: { $in: courseIds } }), LessonModel.deleteMany({ courseId: { $in: courseIds } }), EnrollmentModel.deleteMany({ courseId: { $in: courseIds } }), LessonProgressModel.deleteMany({ courseId: { $in: courseIds } }), MediaAssetModel.deleteMany({ courseId: { $in: courseIds } }), MediaUploadIntentModel.deleteMany({ courseId: { $in: courseIds } })]);
+  if (courseIds.length) await Promise.all([CertificateModel.deleteMany({ courseId: { $in: courseIds } }), CourseCompletionModel.deleteMany({ courseId: { $in: courseIds } }), AssessmentAnswerModel.deleteMany({ courseId: { $in: courseIds } }), AssessmentAttemptModel.deleteMany({ courseId: { $in: courseIds } }), AssessmentQuestionModel.deleteMany({ courseId: { $in: courseIds } }), AssessmentModel.deleteMany({ courseId: { $in: courseIds } }), CourseModel.deleteMany({ _id: { $in: courseIds } }), LessonModel.deleteMany({ courseId: { $in: courseIds } }), EnrollmentModel.deleteMany({ courseId: { $in: courseIds } }), LessonProgressModel.deleteMany({ courseId: { $in: courseIds } }), MediaAssetModel.deleteMany({ courseId: { $in: courseIds } }), MediaUploadIntentModel.deleteMany({ courseId: { $in: courseIds } })]);
   if (userIds.length) await Promise.all([OrganizationMembershipModel.deleteMany({ userId: { $in: userIds } }), UserCredentialModel.deleteMany({ userId: { $in: userIds } }), AuditEventModel.deleteMany({ actorId: { $in: userIds } }), UserModel.deleteMany({ _id: { $in: userIds } })]);
-  userIds.length = 0; orgIds.length = 0; courseIds.length = 0;
+  userIds.length = 0; orgIds.length = 0; courseIds.length = 0; paymentOrderIds.length = 0; paymentIds.length = 0; webhookIds.length = 0;
 });
 after(async () => mongoose.disconnect());
 
@@ -108,6 +132,96 @@ test("course visibility, enrollment and lesson content stay within the owning or
   assert.ok(view.enrollment.progress); assert.equal(view.enrollment.progress.percent, 100); assert.equal(view.lessons.filter((lesson) => lesson.progress?.isComplete).length, 2);
   assert.equal(await LessonProgressModel.countDocuments({ tenantId: otherOrg._id, courseId: new Types.ObjectId(courseId) }), 0);
   assert.equal(await AuditEventModel.countDocuments({ tenantId: org._id, action: "course.lesson.completed" }), 2);
+});
+
+test("social profile endpoints resolve self and requested IDs and conceal missing, private, and blocked profiles", async () => {
+  const viewer = await user("Profile viewer"); const owner = await user("Profile owner"); const missing = await user("No profile");
+  await SocialProfileModel.create({ userId: viewer._id, headline: "Viewer", visibility: "private", location: "Hidden", locationVisibility: "private" });
+  await SocialProfileModel.create({ userId: owner._id, headline: "Public headline", bio: "Public bio", visibility: "public", location: "Private location", locationVisibility: "private", skills: ["TypeScript"] });
+  const api = await startApi();
+  try {
+    const self = await api.request("/social/profile", viewer.id);
+    assert.equal(self.status, 200); assert.equal(self.body!.data.user.id, viewer.id); assert.equal(self.body!.data.profile.headline, "Viewer"); assert.equal(self.body!.data.profile.location, "Hidden");
+    const requested = await api.request(`/social/profile/${owner.id}`, viewer.id);
+    assert.equal(requested.status, 200); assert.equal(requested.body!.data.user.id, owner.id); assert.equal(requested.body!.data.profile.headline, "Public headline"); assert.equal("location" in requested.body!.data.profile, false);
+    const missingProfile = await api.request(`/social/profiles/${missing.id}`, viewer.id);
+    assert.equal(missingProfile.status, 404); assert.equal(missingProfile.body!.error.code, "NOT_FOUND");
+    await SocialProfileModel.updateOne({ userId: owner._id }, { $set: { visibility: "private" } });
+    assert.equal((await api.request(`/social/profiles/${owner.id}`, viewer.id)).body!.error.code, "NOT_FOUND");
+    await SocialRelationModel.create({ fromUserId: viewer._id, toUserId: owner._id, kind: "block", status: "accepted" });
+    assert.equal((await api.request(`/social/profiles/${owner.id}`, viewer.id)).body!.error.code, "NOT_FOUND");
+    assert.equal((await api.request(`/social/profile/not-an-object-id`, viewer.id)).body!.error.code, "NOT_FOUND");
+  } finally { await api.close(); }
+});
+
+test("message history is hidden from either side of a blocked conversation and rejects invalid cursors", async () => {
+  const sender = await user("Message sender"); const recipient = await user("Message recipient");
+  const conversation = await ConversationModel.create({ creatorId: sender._id, group: false });
+  await ConversationMemberModel.create([{ conversationId: conversation._id, userId: sender._id }, { conversationId: conversation._id, userId: recipient._id }]);
+  await SocialMessageModel.create({ conversationId: conversation._id, senderId: sender._id, body: "Private conversation text" });
+  const api = await startApi();
+  try {
+    const history = await api.request(`/conversations/${conversation.id}/messages`, recipient.id);
+    assert.equal(history.status, 200); assert.equal(history.body!.data.items[0].body, "Private conversation text");
+    assert.equal((await api.request(`/conversations/${conversation.id}/messages?before=not-a-date`, sender.id)).body!.error.code, "VALIDATION_ERROR");
+    await SocialRelationModel.create({ fromUserId: recipient._id, toUserId: sender._id, kind: "block", status: "accepted" });
+    assert.equal((await api.request(`/conversations/${conversation.id}/messages`, recipient.id)).body!.error.code, "NOT_FOUND");
+    assert.equal((await api.request(`/conversations/${conversation.id}/messages`, sender.id)).body!.error.code, "NOT_FOUND");
+    assert.equal((await api.request(`/conversations/${conversation.id}/read`, recipient.id, { method: "POST" })).body!.error.code, "NOT_FOUND");
+    assert.deepEqual((await api.request("/conversations", recipient.id)).body!.data, []);
+  } finally { await api.close(); }
+});
+
+test("connection and community review APIs expose requests only to authorized members and preserve owner protection", async () => {
+  const owner = await user("Community owner"); const moderator = await user("Community moderator"); const member = await user("Community member"); const requester = await user("Community requester"); const peer = await user("Connection peer");
+  const api = await startApi();
+  try {
+    const sent = await api.request(`/social/users/${peer.id}/connections`, owner.id, { method: "POST" });
+    assert.equal(sent.status, 201);
+    const relationId = sent.body!.data.id as string;
+    assert.equal((await api.request("/social/connections", owner.id)).body!.data.outgoing[0].id, relationId);
+    assert.equal((await api.request("/social/connection-requests", peer.id)).body!.data[0].id, relationId);
+    assert.equal((await api.request(`/social/connection-requests/${relationId}/respond`, peer.id, { method: "POST", body: { action: "accept" } })).status, 200);
+    assert.equal((await api.request("/social/connections", owner.id)).body!.data.connections[0].user.id, peer.id);
+    assert.equal((await api.request(`/social/connection-requests/${relationId}`, owner.id, { method: "DELETE" })).status, 204);
+
+    const created = await api.request("/communities", owner.id, { method: "POST", body: { name: "Moderated study group", privacy: "private" } });
+    assert.equal(created.status, 201);
+    const communityId = String(created.body!.data._id);
+    await CommunityMembershipModel.create([
+      { communityId, userId: moderator._id, role: "MODERATOR", status: "active" },
+      { communityId, userId: member._id, role: "MEMBER", status: "active" },
+      { communityId, userId: requester._id, role: "MEMBER", status: "pending" },
+    ]);
+    assert.equal((await api.request(`/communities/${communityId}/membership-requests`, member.id)).status, 404);
+    assert.equal((await api.request(`/communities/${communityId}/membership-requests`, owner.id)).body!.data[0].id, requester.id);
+    assert.equal((await api.request(`/communities/${communityId}/membership-requests/${requester.id}/respond`, moderator.id, { method: "POST", body: { action: "approve" } })).status, 200);
+    assert.equal((await CommunityMembershipModel.findOne({ communityId, userId: requester._id }))?.get("status"), "active");
+    assert.equal((await api.request(`/communities/${communityId}/members/${owner.id}`, moderator.id, { method: "DELETE" })).status, 404);
+    assert.equal((await api.request(`/communities/${communityId}/members/${owner.id}`, owner.id, { method: "DELETE" })).status, 409);
+    assert.equal((await api.request(`/communities/${communityId}/members/${member.id}`, owner.id, { method: "DELETE" })).status, 204);
+  } finally { await api.close(); }
+});
+
+test("verified Razorpay capture fulfills a paid marketplace order once and deduplicates its webhook", async () => {
+  const owner = await user("Paid course instructor"); const learner = await user("Marketplace learner"); const org = await organization(owner._id);
+  const course = await createCourse(owner.id, org.id, { ...courseInput, slug: `paid-market-${counter}`, title: "Paid Marketplace Course", pricing: { mode: "PAID", pricePaise: 2000, originalPricePaise: null, offerStartsAt: null, offerEndsAt: null, refundWindowDays: 7, available: true } }, `req-${runId}`);
+  const courseId = String(course.id); courseIds.push(new Types.ObjectId(courseId));
+  await createLesson(owner.id, courseId, lessonInput("First paid lesson", "Private paid content."), `req-${runId}`);
+  await publishCourse(owner.id, courseId, `req-${runId}`);
+  const orderNumber = `LSO-${randomUUID().replaceAll("-", "").slice(0, 20).toUpperCase()}`;
+  const [order] = await OrderModel.create([{ orderNumber, idempotencyKey: randomUUID(), userId: learner._id, items: [{ courseId: new Types.ObjectId(courseId), tenantId: org._id, instructorId: owner._id, title: "Paid Marketplace Course", slug: courseInput.slug, unitPricePaise: 2000, discountPaise: 0, platformFeePaise: 0, instructorNetPaise: 2000, refundWindowDays: 7 }], currency: "INR", subtotalPaise: 2000, couponDiscountPaise: 0, totalPaise: 2000, status: "PAYMENT_PENDING" }]);
+  paymentOrderIds.push(order!._id);
+  const [payment] = await PaymentModel.create([{ orderId: order!._id, userId: learner._id, provider: "razorpay", providerOrderId: `order_${runId}`, amountPaise: 2000, currency: "INR", status: "PENDING" }]);
+  paymentIds.push(payment!._id); order!.paymentId = payment!._id; await order!.save();
+  const eventId = `payment-${runId}`; webhookIds.push(eventId);
+  const rawBody = Buffer.from(JSON.stringify({ event: "payment.captured", payload: { payment: { entity: { order_id: payment!.providerOrderId, id: `pay_${runId}`, amount: 2000, currency: "INR", created_at: Math.floor(Date.now() / 1000) } } } }));
+  const signature = createHmac("sha256", testPaymentConfig.razorpayWebhookSecret!).update(rawBody).digest("hex");
+  assert.deepEqual(await processRazorpayWebhook(testPaymentConfig, rawBody, signature, eventId), { accepted: true, duplicate: false });
+  assert.deepEqual(await processRazorpayWebhook(testPaymentConfig, rawBody, signature, eventId), { accepted: true, duplicate: true });
+  assert.equal((await PaymentModel.findById(payment!._id))?.status, "CAPTURED");
+  assert.equal((await OrderModel.findById(order!._id))?.status, "PAID");
+  assert.equal(await EnrollmentModel.countDocuments({ tenantId: org._id, courseId: course._id, studentId: learner._id, status: "active" }), 1);
 });
 
 test("duplicate enrollment is idempotent and archived course is no longer discoverable", async () => {
@@ -425,4 +539,75 @@ test("course API safely serializes concurrent enrollments and lesson completions
   assert.equal(finalBody.data.enrollment.progress.percent, 100);
   assert.equal(finalBody.data.enrollment.status, "completed");
   assert.equal(await LessonProgressModel.countDocuments({ enrollmentId: new Types.ObjectId(enrollmentId) }), 2);
+});
+
+test("assessment lifecycle isolates enrollment, autosaves answers, grades objective responses and finalizes manual review", async () => {
+  const owner = await user("Assessment owner"); const teacher = await user("Assessment instructor"); const student = await user("Assessment learner"); const outsider = await user("Assessment outsider");
+  const org = await organization(owner._id, [{ userId: teacher._id, roles: ["INSTRUCTOR"] }, { userId: student._id, roles: ["STUDENT"] }]);
+  const course = await createCourse(teacher.id, org.id, { ...courseInput, slug: `assessment-${counter}` }, `req-${runId}`);
+  const courseId = String(course.id); courseIds.push(new Types.ObjectId(courseId));
+  await publishCourse(teacher.id, courseId, `req-${runId}`);
+  await enrollInCourse(student.id, courseId, `req-${runId}`);
+  const draft = await createAssessment(teacher.id, courseId, { title: "Systems checkpoint", description: "", instructions: "Answer both questions", type: "graded_quiz", passingPercentage: 70, durationMinutes: null, attemptLimit: 1, availableFrom: null, availableUntil: null, randomizeQuestions: false, allowAnswerReview: true, resultVisibility: "after_grading" });
+  const assessmentId = String(draft.id);
+  const objective = await saveQuestion(teacher.id, courseId, assessmentId, { type: "single_choice", text: "Which is correct?", explanation: "A is correct", marks: 2, position: 0, required: true, options: [{ id: "a", text: "Correct" }, { id: "b", text: "Incorrect" }], correctAnswers: ["a"], autoGrade: true, caseSensitive: false });
+  const written = await saveQuestion(teacher.id, courseId, assessmentId, { type: "long_answer", text: "Explain the design", explanation: "", marks: 4, position: 1, required: true, options: [], correctAnswers: [], autoGrade: false, caseSensitive: false });
+  await publishAssessment(teacher.id, courseId, assessmentId, "published");
+  const available = await listStudentAssessments(student.id, courseId);
+  assert.equal(available.length, 1);
+  assert.equal("correctAnswers" in available[0]!, false);
+  await assert.rejects(listStudentAssessments(outsider.id, courseId));
+
+  const attempt = await startAttempt(student.id, courseId, assessmentId);
+  const resumed = await startAttempt(student.id, courseId, assessmentId);
+  assert.equal(resumed.id, attempt.id);
+  const initialView = await getAttempt(student.id, courseId, assessmentId, String(attempt.id));
+  assert.equal(initialView.questions.length, 2);
+  assert.equal("correctAnswers" in initialView.questions[0]!, false);
+  await saveAnswer(student.id, courseId, assessmentId, String(attempt.id), String(objective.id), { answer: "a", markedForReview: true });
+  await saveAnswer(student.id, courseId, assessmentId, String(attempt.id), String(written.id), { answer: "A clear explanation", markedForReview: false });
+  const submitted = await submitAttempt(student.id, courseId, assessmentId, String(attempt.id));
+  assert.equal(submitted.attempt.state, "SUBMITTED");
+  assert.equal("autoScore" in submitted.attempt, false);
+  assert.equal(submitted.canReview, false);
+  const retry = await submitAttempt(student.id, courseId, assessmentId, String(attempt.id));
+  assert.equal(retry.attempt.id, attempt.id);
+  await assert.rejects(startAttempt(student.id, courseId, assessmentId));
+  const review = await instructorSubmission(teacher.id, courseId, assessmentId, String(attempt.id));
+  assert.equal(review.questions.find((question) => question.id === String(written.id))?.answer, "A clear explanation");
+  await gradeAnswer(teacher.id, courseId, assessmentId, String(attempt.id), String(written.id), 3, "Good explanation.");
+  const graded = await finalizeGrading(teacher.id, courseId, assessmentId, String(attempt.id), "Well done.");
+  assert.equal(graded.state, "GRADED");
+  assert.equal(graded.marksAwarded, 5);
+  assert.equal(graded.percentage, 83.33);
+  assert.equal(graded.passed, true);
+  const revealed = await getAttempt(student.id, courseId, assessmentId, String(attempt.id));
+  assert.equal(revealed.canReview, true);
+  assert.deepEqual(revealed.questions.find((question) => question.id === String(objective.id))?.correctAnswers, ["a"]);
+  assert.equal((await studentAttemptHistory(student.id, courseId, assessmentId))[0]?.marksAwarded, 5);
+});
+
+test("server-verified course progress issues one certificate with public verification, PDF, and immediate revocation", async () => {
+  const instructor = await user("Certificate Instructor"); const student = await user("Certificate Learner");
+  const org = await organization(instructor._id, [{ userId: student._id, roles: ["STUDENT"] }]);
+  const course = await createCourse(instructor.id, org.id, { ...courseInput, slug: `certificate-${counter}` }, `req-${runId}`); const courseId = String(course.id); courseIds.push(new Types.ObjectId(courseId));
+  const lesson = await createLesson(instructor.id, courseId, lessonInput("Verified lesson", "Completion is recorded by the server."), `req-${runId}`);
+  await publishCourse(instructor.id, courseId, `req-${runId}`); await enrollInCourse(student.id, courseId, `req-${runId}`);
+  assert.equal(await recalculateCourseCompletion(student.id, courseId, `req-${runId}`), null);
+  await completeLesson(student.id, courseId, String(lesson._id), `req-${runId}`);
+  const [first, second] = await Promise.all([recalculateCourseCompletion(student.id, courseId, `req-${runId}`), recalculateCourseCompletion(student.id, courseId, `req-${runId}`)]);
+  assert.equal(first?.status, "completed"); assert.equal(second?.status, "completed");
+  assert.equal(await CourseCompletionModel.countDocuments({ courseId }), 1);
+  assert.equal(await CertificateModel.countDocuments({ courseId }), 1);
+  const [certificate] = await studentCertificates(student.id); assert.ok(certificate?.verificationCode);
+  await CertificateModel.updateOne({ certificateId: certificate!.certificateId }, { $set: { "snapshot.courseTitle": "Tampered title" } });
+  assert.equal((await CertificateModel.findOne({ certificateId: certificate!.certificateId }).lean())?.snapshot?.courseTitle, "Practical Systems");
+  const verification = await verifyCertificate(certificate!.verificationCode!);
+  assert.equal(verification.valid, true); assert.equal(verification.certificate?.studentDisplayName, "Certificate Learner");
+  assert.equal("email" in (verification.certificate ?? {}), false); assert.equal("studentId" in (verification.certificate ?? {}), false);
+  const pdf = await certificatePdf(student.id, certificate!.certificateId, "https://learn.example");
+  assert.match(pdf.toString("ascii"), /^%PDF-1\.4/);
+  await revokeCourseCertificate(instructor.id, courseId, certificate!.certificateId, "Duplicate record issued", `req-${runId}`);
+  assert.equal((await verifyCertificate(certificate!.verificationCode!)).status, "REVOKED");
+  await assert.rejects(certificatePdf(student.id, certificate!.certificateId, "https://learn.example"));
 });

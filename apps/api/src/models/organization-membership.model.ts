@@ -1,5 +1,5 @@
 import { Schema, model } from "mongoose";
-export const ORGANIZATION_ROLES = ["STUDENT", "INSTRUCTOR", "RECRUITER", "COMPANY_ADMIN", "MENTOR", "ORGANIZATION_ADMIN"] as const;
+export const ORGANIZATION_ROLES = ["STUDENT", "INSTRUCTOR", "RECRUITER", "HIRING_MANAGER", "RECRUITMENT_REVIEWER", "RECRUITMENT_ADMIN", "COMPANY_ADMIN", "MENTOR", "ORGANIZATION_ADMIN"] as const;
 export type OrganizationRole = typeof ORGANIZATION_ROLES[number];
 const membershipSchema = new Schema({
   tenantId: { type: Schema.Types.ObjectId, ref: "Organization", required: true, immutable: true },

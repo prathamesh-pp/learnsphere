@@ -24,7 +24,7 @@ function cookieValue(header: string | undefined, name: string): string | undefin
   return undefined;
 }
 
-async function authenticateSession(request: Request, config: AppConfig, token: string): Promise<boolean> {
+export async function authenticateSession(request: Request, config: AppConfig, token: string): Promise<boolean> {
   const session = await AuthSessionModel.findOneAndUpdate({
     tokenHash: sha256(token), revokedAt: null,
     $expr: { $and: [{ $gt: ["$expiresAt", "$$NOW"] }, { $gt: ["$absoluteExpiresAt", "$$NOW"] }] },

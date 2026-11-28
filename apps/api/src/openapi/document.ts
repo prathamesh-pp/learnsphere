@@ -1,8 +1,13 @@
 import { z } from "zod";
 import { loginSchema, recoveryInitiationSchema, registrationSchema, totpVerifySchema } from "../validators/auth.validators.js";
 import { createOrganizationSchema, invitationSchema, acceptInvitationSchema, memberRolesSchema, memberQuerySchema, updateOrganizationSchema } from "../validators/organization.validators.js";
-import { createCourseSchema, updateCourseSchema, createLessonSchema, lessonSchema, sectionSchema, updateSectionSchema, sectionOrderSchema, lessonMoveSchema, lessonOrderSchema, videoProgressSchema, discoveryQuerySchema, cursorQuerySchema } from "../validators/course.validators.js";
+import { createCourseSchema, updateCourseSchema, createLessonSchema, lessonSchema, sectionSchema, updateSectionSchema, sectionOrderSchema, lessonMoveSchema, lessonOrderSchema, videoProgressSchema, discoveryQuerySchema, cursorQuerySchema, marketplaceQuerySchema } from "../validators/course.validators.js";
 import { uploadGrantSchema } from "../validators/media.validators.js";
+import { assessmentInputSchema, answerInputSchema, finalizeGradeSchema, gradeAnswerSchema, questionInputSchema, updateAssessmentSchema, updateQuestionSchema } from "../validators/assessment.validators.js";
+import { certificateIssueSchema, certificateRevocationSchema, certificateSettingsSchema, completionPolicySchema } from "../validators/certificate.validators.js";
+import { cartItemSchema, checkoutOrderSchema, checkoutVerifySchema, couponCreateSchema, couponQuoteSchema, couponStatusSchema, refundRequestSchema } from "../validators/payment.validators.js";
+import { commentSchema, communitySchema, connectionResponseSchema, conversationSchema, membershipResponseSchema, messageSchema, notificationPreferencesSchema, postSchema, profileSchema, reportSchema } from "../validators/community.validators.js";
+import { applicationNoteSchema, applicationSchema, applicationStatusSchema, careerProfileSchema, companyProfileSchema, interviewSchema, interviewUpdateSchema, jobListingSchema, listingActionSchema, listingSearchSchema, moderationSchema } from "../modules/jobs/jobs.validators.js";
 
 type RouteDoc = {
   method: string;
@@ -18,6 +23,8 @@ type RouteDoc = {
   description?: string;
   mediaUpload?: boolean;
   rateLimit?: string;
+  idempotency?: boolean;
+  webhookSignature?: boolean;
   responseKind?: "health";
 };
 
@@ -67,15 +74,99 @@ add("put", "/instructor/courses/{courseId}/lessons/{lessonId}/move", "Move a les
 add("put", "/instructor/courses/{courseId}/lessons/order", "Reorder lessons", "Curriculum", { body: "LessonOrder" });
 add("patch", "/instructor/courses/{courseId}/lessons/{lessonId}", "Update a lesson", "Curriculum", { body: "Lesson", description: "Runtime refinements ensure contentData matches contentType, text lessons contain text, external URLs are HTTPS, and server-owned private assets cannot be attached by clients." });
 add("delete", "/instructor/courses/{courseId}/lessons/{lessonId}", "Delete a lesson", "Curriculum", { success: 204 });
-add("get", "/courses", "Discover published courses", "Learning", { query: "DiscoveryQuery", description: "Supports q, category, difficulty, cursor, and limit filters. Cursor pagination response data contains items, nextCursor, and hasMore." });
-add("get", "/courses/{courseId}", "Get a published course", "Learning");
-add("post", "/courses/{courseId}/enrollments", "Enroll in a course", "Learning", { success: 201, description: "Returns 201 when a new enrollment is created and 200 when the caller is already enrolled." });
+add("get", "/courses", "Discover published marketplace courses", "Marketplace", { auth: false, query: "MarketplaceQuery", description: "Returns only published courses in active, marketplace-visible organizations. Supports text, category, subcategory, difficulty, language, instructor, price, sort, and page filters; curriculum content and tenant identifiers are not exposed." });
+add("get", "/courses/{courseId}", "Get a public published course", "Marketplace", { auth: false, description: "Returns a safe course summary and published curriculum outline. Lesson content remains protected; an authenticated learner's enrollment status is included when present." });
+add("post", "/courses/{courseId}/enrollments", "Enroll in a free course", "Learning", { success: 201, description: "Only free courses can use this endpoint. Paid course enrollment is fulfilled after verified provider payment." });
 add("get", "/users/me/enrollments", "List my enrollments", "Learning");
 add("get", "/users/me/enrollments/{enrollmentId}", "Get an enrollment", "Learning");
 add("get", "/courses/{courseId}/lessons/{lessonId}", "Access an enrolled lesson", "Learning");
 add("get", "/courses/{courseId}/lessons/{lessonId}/media-assets/{assetId}/access", "Get protected media access", "Media", { description: "Returns a short-lived provider grant only after enrollment and asset authorization. The response is private and non-cacheable. Private delivery is fail-closed until Cloudinary account verification." });
 add("put", "/courses/{courseId}/lessons/{lessonId}/video-progress", "Record video progress", "Learning", { body: "VideoProgress" });
 add("put", "/courses/{courseId}/lessons/{lessonId}/progress", "Complete a lesson", "Learning");
+
+add("get", "/cart", "Read my cart", "Payments");
+add("post", "/cart/items", "Add a course to my cart", "Payments", { body: "CartItem", success: 201 });
+add("delete", "/cart/items/{courseId}", "Remove a course from my cart", "Payments");
+add("post", "/cart/coupon-quote", "Quote a cart coupon", "Payments", { body: "CouponQuote" });
+add("post", "/checkout/orders", "Create an idempotent checkout order", "Payments", { body: "CheckoutOrder", success: 201, idempotency: true, rateLimit: "10 requests per minute per source IP, in this process.", description: "The server recalculates course prices and discounts. Paid checkout returns a Razorpay test order; free cart checkout enrolls without creating a payment transaction. Requires Idempotency-Key." });
+add("post", "/checkout/verify", "Verify a captured checkout payment", "Payments", { body: "CheckoutVerify", rateLimit: "20 requests per minute per source IP, in this process.", description: "The server verifies the checkout signature and fetches the provider payment before fulfilling the order." });
+add("post", "/payments/webhooks/razorpay", "Receive a Razorpay webhook", "Payments", { auth: false, webhookSignature: true, description: "Requires the provider HMAC signature over the exact raw request body. Event IDs are idempotent and failed processing can be retried." });
+add("get", "/purchases", "List my purchase history", "Payments");
+add("get", "/purchases/{orderNumber}/receipt.pdf", "Download my purchase receipt PDF", "Payments", { description: "Returns a private, no-store receipt PDF for the authenticated purchaser. The document is an order receipt, not a tax invoice." });
+add("get", "/purchases/{orderNumber}", "Get my purchase details", "Payments");
+add("post", "/purchases/{orderId}/refunds", "Request a course purchase refund", "Payments", { body: "RefundRequest", success: 201 });
+add("get", "/instructor/courses/{courseId}/revenue", "Read course revenue totals", "Payments", { permission: "course.manage", description: "Returns aggregate instructor revenue totals without buyer identities or payment details." });
+add("get", "/admin/payments", "List payments for platform administration", "Payments", { permission: "payments.read" });
+add("get", "/admin/refunds", "Review refund requests", "Payments", { permission: "payments.manage" });
+add("get", "/admin/coupons", "List platform coupons", "Payments", { permission: "payments.manage" });
+add("post", "/admin/coupons", "Create a platform coupon", "Payments", { permission: "payments.manage", body: "CouponCreate", success: 201 });
+add("patch", "/admin/coupons/{couponId}", "Activate or deactivate a coupon", "Payments", { permission: "payments.manage", body: "CouponStatus" });
+add("post", "/admin/refunds/{refundId}/process", "Initiate a provider refund", "Payments", { permission: "payments.manage", description: "Marks the request pending provider settlement; success is recorded only from a verified provider webhook." });
+add("post", "/admin/refunds/{refundId}/reject", "Reject a refund request", "Payments", { permission: "payments.manage", body: "RefundRequest" });
+
+add("get", "/courses/{courseId}/completion", "Get course completion status", "Certificates");
+add("get", "/certificates/me", "List my certificates", "Certificates");
+add("get", "/certificates/{certificateId}/pdf", "Download a certificate PDF", "Certificates");
+add("get", "/certificates/verify/{code}", "Verify a certificate", "Certificates", { auth: false, rateLimit: "30 requests per hour per source IP, in this process." });
+add("get", "/instructor/courses/{courseId}/completion-policy", "Read course completion policy", "Certificates", { permission: "course.manage" });
+add("put", "/instructor/courses/{courseId}/completion-policy", "Update course completion policy", "Certificates", { permission: "course.manage", body: "CompletionPolicy" });
+add("get", "/instructor/courses/{courseId}/certificates", "List course certificates", "Certificates", { permission: "course.manage" });
+add("get", "/instructor/courses/{courseId}/completions/eligible", "List eligible completions awaiting certificate issuance", "Certificates", { permission: "course.manage" });
+add("post", "/instructor/courses/{courseId}/certificates/issue", "Issue an eligible certificate", "Certificates", { permission: "course.manage", body: "CertificateIssue", success: 201 });
+add("post", "/instructor/courses/{courseId}/completions/{studentId}/approve", "Approve course completion", "Certificates", { permission: "course.manage" });
+add("post", "/instructor/courses/{courseId}/certificates/{certificateId}/revoke", "Revoke a course certificate", "Certificates", { permission: "course.manage", body: "CertificateRevocation" });
+add("get", "/organizations/{organizationId}/certificates", "List organization certificates", "Certificates", { permission: "organization.read" });
+add("get", "/organizations/{organizationId}/certificate-history", "List certificate audit history", "Certificates", { permission: "organization.read" });
+add("put", "/organizations/{organizationId}/certificate-settings", "Update certificate issuer display", "Certificates", { permission: "organization.manage", body: "CertificateSettings" });
+
+add("get", "/social/profile", "Read my professional profile", "Community");
+add("put", "/social/profile", "Update my professional profile", "Community", { body: "SocialProfile" });
+add("get", "/social/profile/{userId}", "Read a privacy-filtered profile", "Community");
+add("get", "/social/profiles/{userId}", "Read a privacy-filtered profile", "Community");
+add("get", "/social/people", "Search platform members", "Community");
+add("post", "/social/users/{userId}/follow", "Follow a member", "Community", { success: 201, rateLimit: "20 requests per minute per source IP, in this process." });
+add("delete", "/social/users/{userId}/follow", "Unfollow a member", "Community", { success: 204 });
+add("post", "/social/users/{userId}/connections", "Request a connection", "Community", { success: 201, rateLimit: "20 requests per minute per source IP, in this process." });
+add("get", "/social/connection-requests", "List incoming connection requests", "Community"); add("get", "/social/connections", "List my outgoing requests and accepted connections", "Community"); add("post", "/social/connection-requests/{requestId}/respond", "Respond to a connection request", "Community", { body: "ConnectionResponse" }); add("delete", "/social/connection-requests/{requestId}", "Cancel or remove a connection", "Community", { success: 204 });
+add("post", "/social/users/{userId}/block", "Block a member", "Community"); add("delete", "/social/users/{userId}/block", "Unblock a member", "Community", { success: 204 });
+add("get", "/social/feed", "Read the chronological community feed", "Community"); add("post", "/social/posts", "Publish a post", "Community", { body: "SocialPost", success: 201, rateLimit: "20 requests per minute per source IP, in this process." });
+add("patch", "/social/posts/{postId}", "Edit my post", "Community", { body: "SocialPost" }); add("delete", "/social/posts/{postId}", "Remove my post", "Community", { success: 204 });
+add("get", "/social/posts/{postId}/comments", "List post comments", "Community"); add("post", "/social/posts/{postId}/comments", "Comment on a post", "Community", { body: "SocialComment", success: 201 }); add("patch", "/social/comments/{commentId}", "Edit my comment", "Community", { body: "SocialComment" }); add("delete", "/social/comments/{commentId}", "Remove my comment", "Community", { success: 204 });
+add("get", "/communities", "List visible communities", "Community"); add("post", "/communities", "Create a community", "Community", { body: "CommunityCreate", success: 201 }); add("post", "/communities/{communityId}/membership", "Request or activate community membership", "Community", { success: 201 }); add("get", "/communities/{communityId}/members", "List active community members", "Community"); add("get", "/communities/{communityId}/membership-requests", "List pending membership requests for owners and moderators", "Community"); add("post", "/communities/{communityId}/membership-requests/{userId}/respond", "Approve or reject a membership request", "Community", { body: "MembershipResponse" }); add("delete", "/communities/{communityId}/members/{userId}", "Remove a community member", "Community", { success: 204 });
+add("get", "/conversations", "List my conversations", "Messaging"); add("post", "/conversations", "Create a conversation", "Messaging", { body: "ConversationCreate", success: 201 });
+add("get", "/conversations/{conversationId}/messages", "List messages in a conversation", "Messaging"); add("post", "/conversations/{conversationId}/messages", "Send a persistent message", "Messaging", { body: "SocialMessage", success: 201, rateLimit: "60 requests per minute per source IP, in this process." }); add("post", "/conversations/{conversationId}/read", "Mark conversation as read", "Messaging"); add("patch", "/messages/{messageId}", "Edit my message within 15 minutes", "Messaging", { body: "SocialMessage" }); add("delete", "/messages/{messageId}", "Delete my message", "Messaging", { success: 204 });
+add("get", "/notifications", "List my notifications", "Community"); add("post", "/notifications/{notificationId}/read", "Mark a notification as read", "Community"); add("post", "/notifications/read-all", "Mark all my notifications as read", "Community"); add("get", "/notifications/preferences", "Read my notification preferences", "Community"); add("put", "/notifications/preferences", "Update my notification preferences", "Community", { body: "NotificationPreferences" }); add("post", "/social/reports", "Report social content or a member", "Moderation", { body: "SocialReport", success: 201, rateLimit: "5 requests per minute per source IP, in this process." });
+
+add("get", "/career/profile", "Read my career profile", "Jobs"); add("put", "/career/profile", "Update my career profile", "Jobs", { body: "CareerProfile" });
+add("get", "/jobs", "Search published jobs and internships", "Jobs", { query: "JobSearch" }); add("get", "/jobs/{jobId}", "Read a published job listing", "Jobs"); add("get", "/jobs/saved", "List saved jobs", "Jobs"); add("post", "/jobs/{jobId}/save", "Save a job listing", "Jobs", { success: 201 }); add("delete", "/jobs/{jobId}/save", "Unsave a job listing", "Jobs", { success: 204 }); add("post", "/jobs/{jobId}/applications", "Apply to an open listing", "Jobs", { body: "JobApplication", success: 201, rateLimit: "10 applications per minute per source IP, in this process." });
+add("get", "/applications/me", "List my applications", "Jobs"); add("post", "/applications/{applicationId}/withdraw", "Withdraw an eligible application", "Jobs"); add("get", "/applications/{applicationId}/events", "Read candidate-visible application history", "Jobs"); add("get", "/applications/{applicationId}/interviews", "List candidate-visible interviews", "Jobs");
+add("get", "/organizations/{organizationId}/recruitment/company", "Read company recruitment profile", "Jobs", { permission: "jobs.read" }); add("put", "/organizations/{organizationId}/recruitment/company", "Update company recruitment profile", "Jobs", { permission: "company.profile.manage", body: "JobCompanyProfile" });
+add("get", "/organizations/{organizationId}/recruitment/jobs", "List organization job listings", "Jobs", { permission: "jobs.read" }); add("post", "/organizations/{organizationId}/recruitment/jobs", "Create a draft job listing", "Jobs", { permission: "jobs.manage", body: "JobListing", success: 201 }); add("patch", "/organizations/{organizationId}/recruitment/jobs/{jobId}", "Update an editable job listing", "Jobs", { permission: "jobs.manage", body: "JobListing" }); add("post", "/organizations/{organizationId}/recruitment/jobs/{jobId}/duplicate", "Duplicate a listing into a new draft", "Jobs", { permission: "jobs.manage", success: 201 }); add("post", "/organizations/{organizationId}/recruitment/jobs/{jobId}/actions", "Change listing lifecycle state", "Jobs", { permission: "jobs.manage", body: "JobListingAction" }); add("delete", "/organizations/{organizationId}/recruitment/jobs/{jobId}", "Delete a draft listing", "Jobs", { permission: "jobs.manage", success: 204 });
+add("get", "/organizations/{organizationId}/recruitment/jobs/{jobId}/applications", "List applications for an organization listing", "Jobs", { permission: "applications.read" }); add("patch", "/organizations/{organizationId}/recruitment/applications/{applicationId}/status", "Advance an application through the hiring pipeline", "Jobs", { permission: "applications.manage", body: "ApplicationStatus" }); add("get", "/organizations/{organizationId}/recruitment/applications/{applicationId}/notes", "Read private recruiter notes", "Jobs", { permission: "applications.read" }); add("post", "/organizations/{organizationId}/recruitment/applications/{applicationId}/notes", "Add a private recruiter note", "Jobs", { permission: "applications.manage", body: "ApplicationNote", success: 201 });
+add("get", "/organizations/{organizationId}/recruitment/interviews", "List organization interviews", "Jobs", { permission: "interviews.manage" }); add("post", "/organizations/{organizationId}/recruitment/applications/{applicationId}/interviews", "Schedule an interview", "Jobs", { permission: "interviews.manage", body: "JobInterview", success: 201 }); add("patch", "/organizations/{organizationId}/recruitment/interviews/{interviewId}", "Reschedule or update an interview", "Jobs", { permission: "interviews.manage", body: "JobInterviewUpdate" });
+add("get", "/admin/jobs/pending", "List listings awaiting platform moderation", "Jobs moderation", { permission: "jobs.listing.moderate" }); add("post", "/admin/jobs/{jobId}/moderation", "Approve or reject a listing", "Jobs moderation", { permission: "jobs.listing.moderate", body: "JobModeration" });
+
+// Assessment routes are scoped to organization courses and enrolled learners.
+add("get", "/instructor/courses/{courseId}/assessments", "List course assessments", "Assessments", { permission: "course.manage" });
+add("post", "/instructor/courses/{courseId}/assessments", "Create an assessment draft", "Assessments", { permission: "course.manage", body: "AssessmentInput", success: 201 });
+add("get", "/instructor/courses/{courseId}/assessments/{assessmentId}/questions", "List assessment questions and answer keys", "Assessments", { permission: "course.manage", description: "Instructor only. Correct answers are never returned by learner routes." });
+add("post", "/instructor/courses/{courseId}/assessments/{assessmentId}/questions", "Add an assessment question", "Assessments", { permission: "course.manage", body: "AssessmentQuestionInput", success: 201 });
+add("patch", "/instructor/courses/{courseId}/assessments/{assessmentId}/questions/{questionId}", "Update an assessment question", "Assessments", { permission: "course.manage", body: "AssessmentQuestionUpdate" });
+add("delete", "/instructor/courses/{courseId}/assessments/{assessmentId}/questions/{questionId}", "Delete an assessment question", "Assessments", { permission: "course.manage" });
+add("patch", "/instructor/courses/{courseId}/assessments/{assessmentId}", "Update assessment settings", "Assessments", { permission: "course.manage", body: "AssessmentUpdate", description: "Settings cannot change after attempts exist." });
+add("post", "/instructor/courses/{courseId}/assessments/{assessmentId}/publish", "Publish an assessment", "Assessments", { permission: "course.manage" });
+add("post", "/instructor/courses/{courseId}/assessments/{assessmentId}/unpublish", "Unpublish an assessment", "Assessments", { permission: "course.manage" });
+add("post", "/instructor/courses/{courseId}/assessments/{assessmentId}/archive", "Archive an assessment", "Assessments", { permission: "course.manage" });
+add("get", "/instructor/courses/{courseId}/assessments/{assessmentId}/submissions", "List assessment submissions", "Assessments", { permission: "course.manage" });
+add("get", "/instructor/courses/{courseId}/assessments/{assessmentId}/submissions/{attemptId}", "Review a submission", "Assessments", { permission: "course.manage" });
+add("put", "/instructor/courses/{courseId}/assessments/{assessmentId}/submissions/{attemptId}/questions/{questionId}/grade", "Grade a written response", "Assessments", { permission: "course.manage", body: "AssessmentGrade" });
+add("post", "/instructor/courses/{courseId}/assessments/{assessmentId}/submissions/{attemptId}/finalize", "Finalize an assessment grade", "Assessments", { permission: "course.manage", body: "AssessmentFinalize" });
+add("get", "/courses/{courseId}/assessments", "List available assessments", "Assessments", { description: "Requires active enrollment in the published course." });
+add("get", "/courses/{courseId}/assessments/{assessmentId}/results", "View assessment attempt history", "Assessments", { description: "Requires active enrollment. Result fields follow the assessment visibility setting." });
+add("post", "/courses/{courseId}/assessments/{assessmentId}/attempts", "Start or resume an assessment attempt", "Assessments", { success: 201, description: "Requires active enrollment. Repeated starts resume the active attempt." });
+add("get", "/courses/{courseId}/assessments/{assessmentId}/attempts/{attemptId}", "Get an assessment attempt", "Assessments", { description: "Only the attempt owner can access it. Answer keys are withheld until permitted review." });
+add("put", "/courses/{courseId}/assessments/{assessmentId}/attempts/{attemptId}/answers/{questionId}", "Autosave an assessment answer", "Assessments", { body: "AssessmentAnswer", description: "Answers are accepted only during an in-progress attempt before server-authoritative expiry." });
+add("post", "/courses/{courseId}/assessments/{assessmentId}/attempts/{attemptId}/submit", "Submit an assessment attempt", "Assessments", { description: "Final submission is idempotent. Expired timed attempts are automatically submitted using server time." });
 
 add("get", "/api/health", "Liveness check", "Health", { auth: false, success: 200, responseKind: "health", description: "Compatibility liveness endpoint." });
 add("get", "/health/live", "Liveness check", "Health", { auth: false, success: 200, responseKind: "health" });
@@ -103,8 +194,30 @@ const zodSchemas: Record<string, z.ZodType> = {
   LessonOrder: lessonOrderSchema,
   VideoProgress: videoProgressSchema,
   DiscoveryQuery: discoveryQuerySchema,
+  MarketplaceQuery: marketplaceQuerySchema,
+  CartItem: cartItemSchema,
+  CheckoutOrder: checkoutOrderSchema,
+  CheckoutVerify: checkoutVerifySchema,
+  CouponQuote: couponQuoteSchema,
+  CouponCreate: couponCreateSchema,
+  CouponStatus: couponStatusSchema,
+  RefundRequest: refundRequestSchema,
   CursorQuery: cursorQuerySchema,
   UploadGrant: uploadGrantSchema,
+  AssessmentInput: assessmentInputSchema,
+  AssessmentUpdate: updateAssessmentSchema,
+  AssessmentQuestionInput: questionInputSchema,
+  AssessmentQuestionUpdate: updateQuestionSchema,
+  AssessmentAnswer: answerInputSchema,
+  AssessmentGrade: gradeAnswerSchema,
+  AssessmentFinalize: finalizeGradeSchema,
+  CompletionPolicy: completionPolicySchema,
+  CertificateIssue: certificateIssueSchema,
+  CertificateRevocation: certificateRevocationSchema,
+  CertificateSettings: certificateSettingsSchema,
+  SocialProfile: profileSchema, SocialPost: postSchema, SocialComment: commentSchema, CommunityCreate: communitySchema, NotificationPreferences: notificationPreferencesSchema, MembershipResponse: membershipResponseSchema,
+  ConversationCreate: conversationSchema, SocialMessage: messageSchema, SocialReport: reportSchema, ConnectionResponse: connectionResponseSchema,
+  CareerProfile: careerProfileSchema, JobCompanyProfile: companyProfileSchema, JobListing: jobListingSchema, JobSearch: listingSearchSchema, JobApplication: applicationSchema, ApplicationStatus: applicationStatusSchema, ApplicationNote: applicationNoteSchema, JobInterview: interviewSchema, JobInterviewUpdate: interviewUpdateSchema, JobListingAction: listingActionSchema, JobModeration: moderationSchema,
 };
 
 function zodJsonSchema(schema: z.ZodType): Record<string, unknown> {
@@ -162,6 +275,8 @@ function operationFor(route: RouteDoc) {
   const parameters: Record<string, unknown>[] = [...pathParameters];
   const methodUnsafe = ["post", "put", "patch", "delete"].includes(route.method);
   if (methodUnsafe) parameters.push({ name: "Origin", in: "header", required: true, description: "Must exactly match configured WEB_ORIGIN. Browsers set this automatically.", schema: { type: "string", format: "uri" } });
+  if (route.idempotency) parameters.push({ name: "Idempotency-Key", in: "header", required: true, description: "A client-generated key reused for retries of the same checkout request.", schema: { type: "string", minLength: 16, maxLength: 100 } });
+  if (route.webhookSignature) parameters.push({ name: "x-razorpay-signature", in: "header", required: true, description: "HMAC SHA-256 signature of the exact raw request body.", schema: { type: "string" } }, { name: "x-razorpay-event-id", in: "header", required: true, description: "Provider event ID used for idempotent delivery.", schema: { type: "string" } });
   if (route.query) {
     const querySchema = zodJsonSchema(zodSchemas[route.query]!);
     const properties = querySchema.properties as Record<string, Record<string, unknown>> | undefined;
@@ -226,11 +341,13 @@ export const openApiDocument = {
     description: "Implemented LearnSphere REST API. Product routes use server-side cookie sessions; unsafe session-authenticated requests require the synchronizer CSRF token and the configured Origin. Only routes registered by the current API are included.",
   },
   servers: [{ url: "/api/v1", description: "Versioned product API" }],
-  tags: ["Authentication", "Organizations", "Courses", "Curriculum", "Learning", "Media", "Health"].map((name) => ({ name })),
+  tags: ["Authentication", "Organizations", "Courses", "Curriculum", "Learning", "Marketplace", "Payments", "Media", "Community", "Messaging", "Moderation", "Health"].map((name) => ({ name })),
   paths: Object.assign(paths, {
     "/api/health": { ...paths["/api/health"], servers: [{ url: "/", description: "Unversioned health endpoint" }] },
     "/health/live": { ...paths["/health/live"], servers: [{ url: "/", description: "Unversioned health endpoint" }] },
     "/health/ready": { ...paths["/health/ready"], servers: [{ url: "/", description: "Unversioned health endpoint" }] },
+    "/certificates/verify/{code}": { ...paths["/certificates/verify/{code}"], servers: [{ url: "/", description: "Public certificate verification endpoint" }] },
+    "/payments/webhooks/razorpay": { ...paths["/payments/webhooks/razorpay"], servers: [{ url: "/api/v1", description: "Public Razorpay webhook endpoint" }] },
   }),
   components: {
     securitySchemes: {

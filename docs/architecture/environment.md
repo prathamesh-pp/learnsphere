@@ -19,6 +19,12 @@ The API loads and validates configuration before connecting to MongoDB or openin
 | `CLOUDINARY_API_KEY` | With Cloudinary | No default | Server-side provider key. |
 | `CLOUDINARY_API_SECRET` | With Cloudinary | No default | Server-side provider secret. |
 | `CLOUDINARY_PRIVATE_DELIVERY_VERIFIED` | No | `false` | Keep false until private video and raw-file delivery are verified against the real account. |
+| `PAYMENTS_ENABLED` | No | `false` | Keeps checkout disabled unless real Razorpay test credentials are configured. |
+| `RAZORPAY_MODE` | No | `test`; `live` is rejected | Live payment processing is not enabled. |
+| `RAZORPAY_KEY_ID` | When payments enabled | No default | Razorpay test key ID. Must use the `rzp_test_` prefix. Keep it in the API environment. |
+| `RAZORPAY_KEY_SECRET` | When payments enabled | No default | Server-only Razorpay test key secret. Never place it in a `VITE_` variable. |
+| `RAZORPAY_WEBHOOK_SECRET` | When payments enabled | No default | Server-only HMAC secret for Razorpay webhook verification. |
+| `PLATFORM_FEE_BPS` | No | `0`; integer 0â€“2500 | Configured platform share in basis points. Instructor proceeds are calculated from captured order snapshots. |
 | `VITE_API_BASE_URL` | Web only | `http://localhost:4000/api/v1` | Browser-visible API URL. This is not a secret; never put credentials or private keys in any `VITE_` setting. |
 | `LMS_INTEGRATION_MONGODB_URI` | Integration tests only | No default | Must use a loopback MongoDB replica set and the dedicated `learnsphere_phase2_test` database. CI sets it for the integration job. |
 
@@ -36,4 +42,4 @@ Use [the README integration setup](../../README.md#local-mongodb-replica-set-for
 - Configure backups and test restore before production use; this repository does not provision either.
 - Keep Cloudinary secrets in the API environment. Do not enable private delivery before the documented account verification.
 - Rate limiting is process-local and does not coordinate multiple API instances. A horizontally scaled deployment needs a shared atomic limiter before it is exposed to abuse.
-- No email delivery, payment provider, Redis, worker process, production host, or paid service is provisioned here. Free-tier limits depend on the selected provider and are not guaranteed by this repository.
+- No email delivery, Redis, worker process, production host, payout provider, or paid service is provisioned here. Razorpay integration is test-mode only, disabled by default, and requires account credentials and a configured webhook before any test checkout can run. Free-tier limits depend on the selected provider and are not guaranteed by this repository.

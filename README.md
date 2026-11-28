@@ -1,17 +1,27 @@
 # LearnSphere
 
-LearnSphere is a full-stack learning management system focused on organization-scoped course authoring and learning. The current implementation includes account sessions and MFA, organizations and memberships, course discovery and authoring, enrollment, lesson delivery, and learner progress.
+LearnSphere is a full-stack learning management system with organization-scoped course publishing, public marketplace discovery, protected learning, assessments, and course certificates.
 
 ## Features
+
+- Marketplace and payment implementation details: [pricing, checkout, refunds, receipts, and Razorpay test configuration](docs/architecture/marketplace-payments.md).
 
 - Cookie-based sessions with CSRF and Origin protection, session expiry, MFA, and account recovery foundations.
 - Organization membership and permission checks with tenant-scoped course management.
 - Instructor course and lesson authoring, publishing, and archiving.
 - Course discovery, enrollment, protected lesson content, and progress tracking.
+- Public marketplace search and filters, free and paid course prices, server-priced carts, coupon quoting, purchase history, instructor revenue summaries, refund requests, and audited platform refund controls.
+- Razorpay checkout is disabled by default and accepts test keys only. Order fulfillment follows signed checkout verification or a verified webhook; no browser-only success path or payout integration is included. Platform fees default to zero and live mode is rejected.
+- Instructor assessment drafts, question authoring, publication, timed and untimed attempts, answer autosave, objective grading, manual grading, and visibility-controlled learner results.
+- Community: privacy-filtered professional profiles, follows/connections/blocks, cursor-paginated posts, owned post/comment edits and removals, public/private groups with owner/moderator membership review, notification preferences and read state, direct/group messaging, recipient notifications, reports, and session-authenticated Socket.IO delivery. Q&A, reactions, bookmarks, mentions, attachments, ranking, E2E encryption, and advanced moderation remain deferred. See [community and messaging architecture](docs/architecture/community-messaging.md) for current boundaries.
+- Jobs and internships: company profiles, organization-scoped listing management and platform review, searchable openings, saved jobs, candidate applications/status history, recruiter notes and interviews, and privacy-controlled career profiles. Resume upload, scheduled job alerts, email delivery, and calendar integration remain deferred. See [jobs and recruitment architecture](docs/architecture/jobs-recruitment.md).
+- Configurable course completion rules for verified lesson progress, mandatory sections, and graded assessments, with optional instructor approval.
+- Idempotent certificates with immutable learner/course/issuer snapshots, audited issuance and revocation, student collection, on-demand A4 landscape PDFs, QR verification, and a public verification page.
+- Organization-scoped certificate overview, issuer display settings, and certificate audit history. Public verification is rate-limited in-process; use a shared limiter before running multiple API instances.
 - Structured rich-text lessons, HTTPS learning links, server-limited external video playback, and optional Cloudinary-backed private video/PDF/resource uploads. Media fails closed until Cloudinary is configured; private delivery stays disabled until the account's real video and raw-file smoke tests are confirmed.
 - API and frontend tests, including isolated MongoDB replica-set integration tests.
 
-Paid courses, payments, certificates, video hosting, assessments, cohorts, live classes, jobs, and advanced analytics are not implemented.
+Automated payouts, cohorts, live classes, and advanced analytics are not implemented. Purchase receipts are downloadable PDFs but are not tax invoices; moderated ratings are not included. Certificate QR rendering supports verification URLs up to 75 UTF-8 bytes. Assessment integrity uses server-side enrollment, attempt, deadline, and grading checks; it is not a proctoring system and cannot prevent off-platform collaboration or capture.
 
 ## Technology
 

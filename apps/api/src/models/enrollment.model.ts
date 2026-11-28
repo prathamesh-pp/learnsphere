@@ -3,7 +3,7 @@ const enrollmentSchema = new Schema({
   tenantId: { type: Schema.Types.ObjectId, ref: "Organization", required: true, immutable: true },
   courseId: { type: Schema.Types.ObjectId, ref: "Course", required: true, immutable: true },
   studentId: { type: Schema.Types.ObjectId, ref: "User", required: true, immutable: true },
-  status: { type: String, enum: ["active", "completed"], required: true, default: "active" },
+  status: { type: String, enum: ["active", "completed", "revoked"], required: true, default: "active" },
   startedAt: { type: Date, required: true, default: Date.now },
   completedAt: { type: Date },
   progress: { completedLessons: { type: Number, min: 0, required: true, default: 0 }, totalLessons: { type: Number, min: 0, required: true, default: 0 }, percent: { type: Number, min: 0, max: 100, required: true, default: 0 } },

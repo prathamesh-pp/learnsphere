@@ -32,7 +32,18 @@ vi.mock("../../services/api", async (importOriginal) => {
     useManagedCourseQuery: () => mocks.managedCourseResult,
     useManagedLessonsQuery: () => mocks.managedLessonsResult,
     usePublishedCourseQuery: () => mocks.publishedCourseResult,
+    useAddCartItemMutation: () => mutation("addCartItem"),
+    useInstructorRevenueQuery: () => ({ data: { data: { currency: "INR", capturedSales: 0, grossPaise: 0, refundsPaise: 0, netRevenuePaise: 0, withdrawablePaise: 0, payoutAvailable: false, recentTransactions: [] } }, isLoading: false, isError: false }),
     useMyEnrollmentQuery: () => mocks.enrollmentResult,
+    useCourseCompletionQuery: () => ({ data: { data: { status: "in_progress" } }, isLoading: false, isError: false, refetch: vi.fn() }),
+    useMyCertificatesQuery: () => ({ data: { data: [] }, isLoading: false, isError: false, refetch: vi.fn() }),
+    useCompletionPolicyQuery: () => ({ data: { data: { completionPolicy: { requiredLessonPercentage: 100, requiredSectionIds: [], requiredAssessmentIds: [], minimumAssessmentPercentage: 0, instructorApprovalRequired: false, certificateIssuance: "automatic", certificateExpiryDays: null }, sections: [] } }, isLoading: false, isError: false, refetch: vi.fn() }),
+    useEligibleCompletionsQuery: () => ({ data: { data: [] }, isLoading: false, isError: false, refetch: vi.fn() }),
+    useInstructorCertificatesQuery: () => ({ data: { data: [] }, isLoading: false, isError: false, refetch: vi.fn() }),
+    useUpdateCompletionPolicyMutation: () => mutation("updateCompletionPolicy"),
+    useApproveCourseCompletionMutation: () => mutation("approveCourseCompletion"),
+    useIssueCourseCertificateMutation: () => mutation("issueCourseCertificate"),
+    useRevokeCourseCertificateMutation: () => mutation("revokeCourseCertificate"),
     useLessonContentQuery: () => mocks.lessonResult,
     useCompleteLessonMutation: () => mutation("completeLesson"),
     useRecordVideoProgressMutation: () => mutation("recordVideoProgress"),
@@ -80,7 +91,7 @@ function setupLearner(lessons = learnerLessons) {
   mocks.publishedCourseResult = { data: { data: { course: publishedCourseFixture, lessons: learnerLessons.slice(0, 1).map(({ progress: _progress, status: _status, ...item }) => item), enrollment: null } }, isLoading: false, isError: false };
 }
 function openLearning() { return render(<MemoryRouter initialEntries={["/learn/enrollment-1"]}><Routes><Route path="/learn/:enrollmentId" element={<LearningPage />} /></Routes></MemoryRouter>); }
-function openCourseDetail() { return render(<MemoryRouter initialEntries={["/courses/course-a"]}><Routes><Route path="/courses/:courseId" element={<CourseDetailPage />} /></Routes></MemoryRouter>); }
+function openCourseDetail() { return render(<MemoryRouter initialEntries={["/courses/course-a"]}><Routes><Route path="/courses/:courseId" element={<CourseDetailPage />} /><Route path="/cart" element={<div>Shopping cart</div>} /></Routes></MemoryRouter>); }
 
 describe("course organization choice", () => {
   it("requires an explicit choice when more than one organization is eligible", () => {
@@ -321,13 +332,13 @@ describe("lesson content failures", () => {
 });
 
 describe("published student course preview", () => {
-  it("groups lessons by section and marks preview content locked until enrollment", async () => {
+  it("groups lessons by section, locks preview content, and queues free enrollment through checkout", async () => {
     setupLearner(); openCourseDetail();
     expect(screen.getByRole("heading", { name: "Foundations", level: 4 })).toBeTruthy();
     expect(screen.getByRole("img", { name: "Locked until enrollment" })).toBeTruthy();
     expect(screen.queryByText("Secret unpublished body.")).toBeNull();
     await userEvent.setup().click(screen.getByRole("button", { name: "Enroll for free" }));
-    expect(mocks.calls.at(-1)).toEqual({ name: "enroll", args: ["course-a"] });
+    expect(mocks.calls.at(-1)).toEqual({ name: "addCartItem", args: ["course-a"] });
   });
 });
 

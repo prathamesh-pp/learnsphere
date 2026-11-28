@@ -7,6 +7,7 @@ const sectionSchema = new Schema({
   description: { type: String, trim: true, maxlength: 1000, default: "" },
   position: { type: Number, min: 0, max: 99, required: true },
   status: { type: String, enum: ["draft", "published"], default: "draft", required: true },
+  requiredForCompletion: { type: Boolean, required: true, default: false },
 }, { timestamps: true });
 const courseSchema = new Schema({
   ownerScope: { type: String, enum: ["organization", "platform"], required: true, immutable: true },
@@ -20,6 +21,7 @@ const courseSchema = new Schema({
   learningObjectives: { type: [String], required: true, default: [] },
   prerequisites: { type: [String], required: true, default: [] },
   category: { type: String, required: true, trim: true, maxlength: 80 },
+  subcategory: { type: String, trim: true, maxlength: 80, default: "" },
   difficulty: { type: String, enum: COURSE_DIFFICULTIES, required: true },
   language: { type: String, required: true, trim: true, lowercase: true, maxlength: 16, default: "en" },
   thumbnailReference: { type: String, trim: true, maxlength: 2048 },
@@ -28,8 +30,25 @@ const courseSchema = new Schema({
   estimatedDurationMinutes: { type: Number, min: 0, max: 100000, required: true, default: 0 },
   sections: { type: [sectionSchema], default: [] },
   tags: { type: [String], required: true, default: [] },
+  pricing: {
+    mode: { type: String, enum: ["FREE", "PAID"], required: true, default: "FREE" },
+    pricePaise: { type: Number, min: 0, max: 100000000, required: true, default: 0 },
+    originalPricePaise: { type: Number, min: 0, max: 100000000, default: null },
+    offerStartsAt: { type: Date, default: null }, offerEndsAt: { type: Date, default: null },
+    refundWindowDays: { type: Number, min: 0, max: 30, required: true, default: 7 },
+    available: { type: Boolean, required: true, default: true },
+  },
   mutationVersion: { type: Number, default: 0, select: false },
   enrollmentVersion: { type: Number, default: 0, select: false },
+  completionPolicy: {
+    requiredLessonPercentage: { type: Number, min: 0, max: 100, required: true, default: 100 },
+    requiredSectionIds: { type: [Schema.Types.ObjectId], default: [] },
+    requiredAssessmentIds: { type: [Schema.Types.ObjectId], default: [] },
+    minimumAssessmentPercentage: { type: Number, min: 0, max: 100, required: true, default: 0 },
+    instructorApprovalRequired: { type: Boolean, required: true, default: false },
+    certificateIssuance: { type: String, enum: ["automatic", "instructor"], required: true, default: "automatic" },
+    certificateExpiryDays: { type: Number, min: 1, max: 36500, default: null },
+  },
 }, { timestamps: true, versionKey: false });
 courseSchema.pre("validate", function () {
   if (this.ownerScope === "platform" && this.tenantId) this.invalidate("tenantId", "Platform courses cannot have a tenant owner.");

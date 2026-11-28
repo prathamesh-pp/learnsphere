@@ -139,4 +139,6 @@ Do not assign or imply a production budget in this roadmap. Before each environm
 
 ## Release planning decisions still needed
 
+The repository now includes an initial jobs and internships module: organization-scoped listings, search, candidate applications, recruiter pipeline and interviews, career profiles, and platform listing review. Resume delivery and scheduled job alert delivery remain deferred pending user-owned private-media ACLs and an existing background worker. See [jobs and recruitment architecture](jobs-recruitment.md) for current boundaries.
+
 The initial customer and buyer, team size/capacity, schedule, budget, geography, deployment account, provider procurement, compliance scope, and internship evaluation rubric determine release scope. The roadmap intentionally does not assign dates until these are known.

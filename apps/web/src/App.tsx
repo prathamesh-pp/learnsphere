@@ -1,4 +1,4 @@
-import { Link, NavLink, Outlet } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { useCurrentUserQuery, useLoginMutation } from "./services/api";
 import type { RootState } from "./store";
@@ -31,23 +31,24 @@ function SignIn() {
 }
 
 export function App() {
+  const location = useLocation();
   const session = useCurrentUserQuery();
   const expired = useSelector((state: RootState) => state.session.expired);
-  if (expired) return <SignIn />;
+  const status = (session.error as { status?: number | string } | undefined)?.status;
+  const anonymous = expired || (session.isError && status === 401);
+  if (anonymous && location.pathname === "/login") return <SignIn />;
   if (session.isLoading) return <div className="center-state"><span className="spinner" />Restoring your session…</div>;
   if (session.isError) {
-    const status = (session.error as { status?: number | string }).status;
-    if (status === 401) return <SignIn />;
-    return <main className="center-state"><h1>LearnSphere is unavailable</h1><p className="muted">{message(session.error)}</p><button className="button secondary" onClick={() => void session.refetch()}>Try again</button></main>;
+    if (status !== 401) return <main className="center-state"><h1>LearnSphere is unavailable</h1><p className="muted">{message(session.error)}</p><button className="button secondary" onClick={() => void session.refetch()}>Try again</button></main>;
   }
   const user = session.data?.data.user;
   return <div className="app-shell">
     <header className="topbar">
       <Link className="brand" to="/courses"><span className="brand-mark">L</span> LearnSphere</Link>
       <nav className="main-nav" aria-label="Main navigation">
-        <NavLink to="/courses">Discover</NavLink><NavLink to="/learn">My learning</NavLink><NavLink to="/teach">Teach</NavLink>
+        <NavLink to="/courses">Discover</NavLink>{!anonymous && <><NavLink to="/learn">My learning</NavLink><NavLink to="/teach">Teach</NavLink><NavLink to="/jobs">Jobs</NavLink><NavLink to="/community">Community</NavLink><NavLink to="/purchases">Purchases</NavLink></>}
       </nav>
-      <div className="profile-chip"><span className="avatar">{user?.displayName?.slice(0, 1).toUpperCase() ?? "L"}</span><span>{user?.displayName ?? user?.email}</span></div>
+      {anonymous ? <Link className="button primary" to="/login">Sign in</Link> : <div className="profile-chip"><span className="avatar">{user?.displayName?.slice(0, 1).toUpperCase() ?? "L"}</span><span>{user?.displayName ?? user?.email}</span></div>}
     </header>
     <Outlet />
     <footer className="site-footer"><span>LearnSphere</span><span>Make progress, one lesson at a time.</span></footer>

@@ -1,0 +1,15 @@
+import type { NextFunction, Request, Response } from "express";
+import type { AppConfig } from "../config/env.js";
+import { PaymentError, addCartItem, adminCoupons, adminPayments, adminRefunds, createCheckoutOrder, createCoupon, couponQuote, getCart, instructorRevenue, orderDetails, processRefund, purchaseHistory, rejectRefund, removeCartItem, requestRefund, updateCouponStatus, verifyCheckout } from "../services/payment.service.js";
+import { generatePurchaseReceiptPdf } from "../services/receipt-pdf.service.js";
+function fail(error: unknown, response: Response, next: NextFunction) { if (error instanceof PaymentError) { response.status(error.status).json({ error: { code: error.code, message: error.status === 404 ? "The requested resource was not found." : "The requested operation could not be completed." } }); return; } next(error); }
+const wrap = (fn: (r: Request) => Promise<unknown>, status = 200) => async (r: Request, response: Response, next: NextFunction) => { try { response.status(status).json({ data: await fn(r) }); } catch (error) { fail(error, response, next); } };
+const actor = (r: Request) => r.authContext!.userId; const param = (r: Request, key: string) => String(r.params[key]);
+export const paymentController = (config: AppConfig) => ({
+  cart: wrap((r) => getCart(actor(r))), add: wrap((r) => addCartItem(actor(r), r.body.courseId), 201), remove: wrap((r) => removeCartItem(actor(r), param(r, "courseId"))),
+  quote: wrap((r) => couponQuote(actor(r), r.body.code)), createOrder: wrap((r) => { const key = r.get("idempotency-key") ?? ""; if (!/^[A-Za-z0-9_-]{16,100}$/.test(key)) throw new PaymentError(400, "IDEMPOTENCY_KEY_REQUIRED"); return createCheckoutOrder(config, actor(r), key, r.body.couponCode, String(r.auditRequestId)); }, 201),
+  verify: wrap((r) => verifyCheckout(config, actor(r), r.body)), history: wrap((r) => purchaseHistory(actor(r))), order: wrap((r) => orderDetails(actor(r), param(r, "orderNumber"))),
+  refund: wrap((r) => requestRefund(actor(r), param(r, "orderId"), r.body.reason), 201), revenue: wrap((r) => instructorRevenue(actor(r), param(r, "courseId"))),
+  adminPayments: wrap(() => adminPayments()), adminRefunds: wrap(() => adminRefunds()), adminCoupons: wrap(() => adminCoupons()), createCoupon: wrap((r) => createCoupon(actor(r), r.body), 201), updateCouponStatus: wrap((r) => updateCouponStatus(actor(r), param(r, "couponId"), r.body.active)), processRefund: wrap((r) => processRefund(config, actor(r), param(r, "refundId"))), rejectRefund: wrap((r) => rejectRefund(actor(r), param(r, "refundId"), r.body.reason)),
+  receipt: async (r: Request, response: Response, next: NextFunction) => { try { const order = await orderDetails(actor(r), param(r, "orderNumber")); const pdf = generatePurchaseReceiptPdf(order); response.type("application/pdf").setHeader("Content-Disposition", `attachment; filename="${order.orderNumber}-receipt.pdf"`).setHeader("Cache-Control", "private, no-store").send(pdf); } catch (error) { fail(error, response, next); } },
+});

@@ -29,6 +29,12 @@ const envSchema = z.object({
   CLOUDINARY_API_KEY: z.string().trim().min(1).max(255).optional(),
   CLOUDINARY_API_SECRET: z.string().min(1).max(512).optional(),
   CLOUDINARY_PRIVATE_DELIVERY_VERIFIED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
+  PAYMENTS_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
+  RAZORPAY_MODE: z.enum(["test", "live"]).default("test"),
+  RAZORPAY_KEY_ID: z.string().trim().min(1).max(255).optional(),
+  RAZORPAY_KEY_SECRET: z.string().min(1).max(512).optional(),
+  RAZORPAY_WEBHOOK_SECRET: z.string().min(1).max(512).optional(),
+  PLATFORM_FEE_BPS: z.string().regex(/^\d+$/, "must be a whole number").default("0").transform(Number).pipe(z.number().int().min(0).max(2500)),
   MONGODB_SERVER_SELECTION_TIMEOUT_MS: z.string().regex(/^\d+$/, "must be a whole number").default("5000")
     .transform(Number)
     .pipe(z.number().int().min(100).max(120000)),
@@ -59,6 +65,8 @@ const envSchema = z.object({
       if (!config[name]) context.addIssue({ code: "custom", path: [name], message: "is required when Cloudinary storage is enabled" });
     }
   }
+  if (config.RAZORPAY_MODE === "live") context.addIssue({ code: "custom", path: ["RAZORPAY_MODE"], message: "live payment processing is not enabled in this release" });
+  if (config.PAYMENTS_ENABLED && (!config.RAZORPAY_KEY_ID?.startsWith("rzp_test_") || !config.RAZORPAY_KEY_SECRET || !config.RAZORPAY_WEBHOOK_SECRET)) context.addIssue({ code: "custom", path: ["PAYMENTS_ENABLED"], message: "requires Razorpay test credentials and webhook secret" });
 });
 
 export type AppConfig = Readonly<{
@@ -70,6 +78,12 @@ export type AppConfig = Readonly<{
   cloudinaryApiKey?: string;
   cloudinaryApiSecret?: string;
   cloudinaryPrivateDeliveryVerified: boolean;
+  paymentsEnabled: boolean;
+  razorpayMode: "test";
+  razorpayKeyId?: string;
+  razorpayKeySecret?: string;
+  razorpayWebhookSecret?: string;
+  platformFeeBps: number;
   mongoServerSelectionTimeoutMs: number;
   webOrigin: string;
   sessionIdleTimeoutSeconds: number;
@@ -100,6 +114,10 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     mongoUri: result.data.MONGODB_URI,
     mediaStorageProvider: result.data.MEDIA_STORAGE_PROVIDER,
     cloudinaryPrivateDeliveryVerified: result.data.CLOUDINARY_PRIVATE_DELIVERY_VERIFIED,
+    paymentsEnabled: result.data.PAYMENTS_ENABLED,
+    razorpayMode: "test",
+    platformFeeBps: result.data.PLATFORM_FEE_BPS,
+    ...(result.data.PAYMENTS_ENABLED ? { razorpayKeyId: result.data.RAZORPAY_KEY_ID, razorpayKeySecret: result.data.RAZORPAY_KEY_SECRET, razorpayWebhookSecret: result.data.RAZORPAY_WEBHOOK_SECRET } : {}),
     ...(result.data.MEDIA_STORAGE_PROVIDER === "cloudinary" ? { cloudinaryCloudName: result.data.CLOUDINARY_CLOUD_NAME, cloudinaryApiKey: result.data.CLOUDINARY_API_KEY, cloudinaryApiSecret: result.data.CLOUDINARY_API_SECRET } : {}),
     mongoServerSelectionTimeoutMs: result.data.MONGODB_SERVER_SELECTION_TIMEOUT_MS,
     webOrigin: result.data.WEB_ORIGIN,

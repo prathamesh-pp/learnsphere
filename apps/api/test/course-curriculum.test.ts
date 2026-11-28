@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createLessonSchema, lessonMoveSchema, sectionOrderSchema, sectionSchema, updateSectionSchema } from "../src/validators/course.validators.js";
+import { coursePricingSchema, createLessonSchema, lessonMoveSchema, marketplaceQuerySchema, sectionOrderSchema, sectionSchema, updateSectionSchema } from "../src/validators/course.validators.js";
 
 test("section inputs trim labels and apply the empty description default", () => {
-  assert.deepEqual(sectionSchema.parse({ title: "  Foundations  " }), { title: "Foundations", description: "" });
+  assert.deepEqual(sectionSchema.parse({ title: "  Foundations  " }), { title: "Foundations", description: "", requiredForCompletion: false });
   assert.equal(sectionSchema.safeParse({ title: "   " }).success, false);
   assert.equal(updateSectionSchema.safeParse({}).success, false);
 });
@@ -28,4 +28,18 @@ test("lesson creation may reference only a well-formed section ID", () => {
   assert.equal(createLessonSchema.safeParse({ ...lesson, sectionId: "c".repeat(24) }).success, true);
   assert.equal(createLessonSchema.safeParse({ ...lesson, sectionId: "wrong" }).success, false);
   assert.equal(createLessonSchema.safeParse({ ...lesson, sectionId: "d".repeat(24), unexpected: true }).success, false);
+});
+
+test("course pricing uses integer paise and validates offer windows", () => {
+  const base = { mode: "PAID", pricePaise: 12000, originalPricePaise: 15000, offerStartsAt: null, offerEndsAt: null, refundWindowDays: 7, available: true };
+  assert.equal(coursePricingSchema.safeParse(base).success, true);
+  assert.equal(coursePricingSchema.safeParse({ ...base, mode: "FREE", pricePaise: 100 }).success, false);
+  assert.equal(coursePricingSchema.safeParse({ ...base, offerStartsAt: "2026-01-01T00:00:00.000Z", offerEndsAt: "2025-01-01T00:00:00.000Z" }).success, false);
+  assert.equal(coursePricingSchema.safeParse({ ...base, originalPricePaise: null, offerStartsAt: "2026-01-01T00:00:00.000Z" }).success, false);
+});
+
+test("marketplace filters validate currency bounds, pagination and instructor names", () => {
+  assert.equal(marketplaceQuerySchema.safeParse({ minPricePaise: 100, maxPricePaise: 200, instructor: "Ada Lovelace", page: 2, limit: 12 }).success, true);
+  assert.equal(marketplaceQuerySchema.safeParse({ minPricePaise: 300, maxPricePaise: 200 }).success, false);
+  assert.equal(marketplaceQuerySchema.safeParse({ instructor: "A" }).success, false);
 });

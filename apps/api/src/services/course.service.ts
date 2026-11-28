@@ -4,6 +4,7 @@ import { CourseModel } from "../models/course.model.js";
 import { EnrollmentModel } from "../models/enrollment.model.js";
 import { LessonModel } from "../models/lesson.model.js";
 import { LessonProgressModel } from "../models/lesson-progress.model.js";
+import { recalculateCourseCompletion } from "./certificate.service.js";
 import { MediaAssetModel } from "../models/media-asset.model.js";
 import { OrganizationMembershipModel } from "../models/organization-membership.model.js";
 import { OrganizationModel } from "../models/organization.model.js";
@@ -205,6 +206,9 @@ export async function enrollInCourse(actorId: string, courseId: string, requestI
     await mongoose.connection.transaction(async (session) => {
       const course = await CourseModel.findOne({ _id: courseIdObject, ownerScope: "organization", status: "published" }).session(session);
       if (!course?.tenantId) throw new CourseError(404, "NOT_FOUND");
+      const pricing: any = course.pricing ?? {};
+      const price = pricing.mode === "PAID" ? (pricing.offerStartsAt && pricing.offerStartsAt > new Date() ? pricing.originalPricePaise ?? pricing.pricePaise : pricing.originalPricePaise != null && pricing.originalPricePaise > pricing.pricePaise && (!pricing.offerEndsAt || pricing.offerEndsAt > new Date()) ? pricing.pricePaise : pricing.originalPricePaise ?? pricing.pricePaise) : 0;
+      if (price > 0) throw new CourseError(409, "PAYMENT_REQUIRED");
       await lockCourse(session, { _id: course._id, tenantId: course.tenantId }, ["published"]);
       await lockMembership(session, actor, course.tenantId, "course.read");
       let enrollment = await EnrollmentModel.findOne({ tenantId: course.tenantId, courseId: course._id, studentId: actor }).session(session);
@@ -306,7 +310,7 @@ export async function recordVideoProgress(actorId: string, courseId: string, les
 
 export async function completeLesson(actorId: string, courseId: string, lessonId: string, requestId: string) {
   const actor = id(actorId); const courseIdObject = id(courseId); const lessonIdObject = id(lessonId);
-  return mongoose.connection.transaction(async (session) => {
+  const result = await mongoose.connection.transaction(async (session) => {
     const course = await CourseModel.findOne({ _id: courseIdObject, ownerScope: "organization", status: "published" }).session(session);
     if (!course?.tenantId) throw new CourseError(404, "NOT_FOUND");
     await lockCourse(session, { _id: course._id, tenantId: course.tenantId }, ["published"]);
@@ -329,11 +333,14 @@ export async function completeLesson(actorId: string, courseId: string, lessonId
     const totalLessons = await LessonModel.countDocuments({ tenantId: course.tenantId, courseId: course._id, status: "published" }).session(session);
     const completedLessons = await LessonProgressModel.countDocuments({ tenantId: course.tenantId, courseId: course._id, enrollmentId: enrollment._id, studentId: actor, isComplete: true }).session(session);
     enrollment.progress = { completedLessons, totalLessons, percent: totalLessons ? Math.floor(completedLessons * 100 / totalLessons) : 0 };
-    if (totalLessons > 0 && completedLessons === totalLessons) { enrollment.status = "completed"; enrollment.completedAt ??= now; }
     await enrollment.save({ session });
     if (newlyCompleted) await AuditEventModel.create([audit(course.tenantId, actor, "course.lesson.completed", "lesson", lesson.id, requestId, { courseId: course.id })], { session });
     return { enrollment: enrollment.toObject(), progress: { lessonId: lesson.id, isComplete: true, completedAt: existing?.completedAt ?? now }, course: courseDto(course) };
   });
+  await recalculateCourseCompletion(actorId, courseId, requestId);
+  const refreshedEnrollment = await EnrollmentModel.findById((result.enrollment as { _id: mongoose.Types.ObjectId })._id);
+  if (refreshedEnrollment) result.enrollment = refreshedEnrollment.toObject();
+  return result;
 }
 
 export async function listManagedLessons(actorId: string, courseId: string) {

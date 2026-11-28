@@ -66,6 +66,8 @@ Every route below is illustrative and must be protected by module-specific permi
 | Assessments | `POST /courses/{id}/assignments`, `POST /assignments/{id}/submissions`, `GET /assignments/{id}/submissions`, `POST /submissions/{id}/grade`, `POST /quizzes/{id}/attempts` |
 | Live classes | `POST /courses/{id}/live-classes`, `POST /live-classes/{id}/join-token`, `POST /live-classes/{id}/attendance`, `GET /live-classes/{id}/recording` |
 | Jobs/employers | `POST /organizations/{id}/jobs` (organization must be `kind=company`), `GET /jobs`, `POST /jobs/{id}/applications`, `GET /organizations/{id}/applications`, `PATCH /applications/{id}/status` |
+
+The shipped recruitment contract is the `/jobs`, `/applications`, `/career/profile`, and `/organizations/{organizationId}/recruitment/*` route family in the generated OpenAPI artifact. It uses `jobs.read`, `jobs.manage`, `applications.read`, `applications.manage`, `interviews.manage`, and `company.profile.manage` organization permissions. Platform moderation is separately gated by `jobs.listing.moderate`. The conceptual endpoint row above predates the implementation; consult generated OpenAPI for the exact route paths and methods.
 | Community | `GET/POST /spaces`, `GET/POST /spaces/{id}/posts`, `POST /posts/{id}/comments`, `PUT/DELETE /users/me/follows/{userId}`, `POST /reports` |
 | Projects | `POST /projects`, `POST /projects/{id}/members`, `POST /projects/{id}/milestones`, `POST /projects/{id}/comments`, `GET/POST /projects/{id}/tasks`, `PATCH /projects/{id}/tasks/{taskId}` |
 | Mentorship | `GET /mentors`, `PUT /users/me/mentor-availability`, `POST /mentorship-requests`, `POST /mentorship-requests/{id}/accept`, `POST /mentorship-requests/{id}/bookings`, `GET /mentorship-bookings/{id}` |
@@ -135,6 +137,7 @@ The lesson content contract uses a `contentData` discriminated union (`text`, `v
 ## Documentation, compatibility, and API operations
 
 - `docs/architecture/openapi.json` is generated from the registered route contract and existing Zod request validators. Run `npm run openapi:generate` after route/schema edits and `npm run openapi:check` to validate structure, generated-file freshness, and route coverage. Development serves an interactive explorer at `/api/docs` and the JSON at `/api/openapi.json`; production does not mount these routes. Response schemas describe the existing envelopes without inventing unimplemented resource fields.
+- Assessment endpoints are listed under `Assessments`. Instructor operations require managed-course access; learner operations require enrollment in the published course. Attempt and answer writes use server state and timestamps, while learner result fields and correct-answer review follow the configured result visibility.
 - The API currently provides a server-generated `x-request-id` response header; it does not yet include the ID in every response envelope. Accept a client correlation ID only after sanitization and size limits.
 - Log method, route template, status, duration, principal/tenant pseudonymous IDs, and request ID. Do not log bodies, tokens, message text, or sensitive query values by default.
 - Add contract tests for authentication, tenant isolation, role/permission checks, idempotency, provider webhook verification, and schema compatibility. Add consumer compatibility tests before external API commitments.
@@ -143,3 +146,7 @@ The lesson content contract uses a `contentData` discriminated union (`text`, `v
 ## Unresolved API decisions
 
 Still choose user identity/account merge semantics, exact email/recovery provider, public ID format, API compatibility/deprecation window, organization context selection, enterprise API client auth/scopes/quotas (before Release 3), provider webhook retry contract, and numeric rate limits. Initial assumptions are India-first/global reach, English-first UI, INR-only, responsive web, session-cookie auth, and Razorpay sandbox-only; these do not authorize live payment processing or global data residency claims.
+
+### Course completion and certificates
+
+Completion and certificate routes are listed under `Certificates`. Completion uses server-verified lesson progress and graded assessment records; instructor policy edits do not rewrite earned snapshots. Certificate issuance and revocation are audited. Public `GET /certificates/verify/{code}` is rate-limited and returns only approved display fields. Authenticated PDF download checks the owning learner and generates the PDF on demand with a QR code to public verification. Public verification currently uses an in-process limit of 30 requests/hour/source IP; configure a shared atomic limiter before multi-instance deployment. QR generation accepts verification URLs up to 75 UTF-8 bytes.

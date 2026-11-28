@@ -113,7 +113,7 @@ test("readiness topology check rejects standalone MongoDB and accepts replica se
 test("required indexes, including tenant-aware partial course indexes, must all be present", () => {
   const allCollections: Record<string, Array<Record<string, unknown>>> = {};
   for (const spec of REQUIRED_INDEXES) {
-    (allCollections[spec.collection] ??= []).push({ key: spec.key, ...(spec.unique === undefined ? {} : { unique: spec.unique }), ...(spec.expireAfterSeconds === undefined ? {} : { expireAfterSeconds: spec.expireAfterSeconds }), ...(spec.partialFilterExpression === undefined ? {} : { partialFilterExpression: spec.partialFilterExpression }) });
+    (allCollections[spec.collection] ??= []).push({ key: spec.key, ...(spec.unique === undefined ? {} : { unique: spec.unique }), ...(spec.sparse === undefined ? {} : { sparse: spec.sparse }), ...(spec.expireAfterSeconds === undefined ? {} : { expireAfterSeconds: spec.expireAfterSeconds }), ...(spec.partialFilterExpression === undefined ? {} : { partialFilterExpression: spec.partialFilterExpression }) });
   }
   assert.equal(hasRequiredIndexes(REQUIRED_INDEXES, allCollections), true);
   allCollections.authsessions = allCollections.authsessions!.filter((index) => index.expireAfterSeconds === undefined);

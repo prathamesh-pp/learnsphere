@@ -8,10 +8,10 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/main.js",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
-    "test": "node --import tsx --test test/*.test.ts",
-    "test:integration": "node --import tsx --test test/integration/*.test.ts",
-    "openapi:check": "node --import tsx src/openapi/validate-cli.ts",
-    "openapi:generate": "node --import tsx src/openapi/generate-cli.ts"
+    "test": "node --require ../../scripts/node-userinfo-fallback.cjs --import tsx --test test/*.test.ts",
+    "test:integration": "node --require ../../scripts/node-userinfo-fallback.cjs --import tsx --test test/integration/*.test.ts",
+    "openapi:check": "node --require ../../scripts/node-userinfo-fallback.cjs --import tsx src/openapi/validate-cli.ts",
+    "openapi:generate": "node --require ../../scripts/node-userinfo-fallback.cjs --import tsx src/openapi/generate-cli.ts"
   },
   "dependencies": {
     "@lms/shared": "*",
@@ -22,6 +22,8 @@
     "express": "^5.1.0",
     "helmet": "^8.1.0",
     "mongoose": "^8.19.2",
+    "socket.io": "^4.8.4",
+    "socket.io-client": "^4.8.4",
     "zod": "^4.1.12"
   },
   "devDependencies": {

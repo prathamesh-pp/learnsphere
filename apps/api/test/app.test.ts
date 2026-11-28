@@ -25,20 +25,21 @@ test("OpenAPI document is structurally valid and covers every registered route",
   const documented = getDocumentedRouteKeys();
   const actual = new Set<string>();
   const missing: string[] = [];
-  const routeFiles = readdirSync(routeDirectory).filter((name) => name.endsWith(".routes.ts"));
+  const routeFiles = [...readdirSync(routeDirectory).filter((name) => name.endsWith(".routes.ts")).map((name) => ({ name, path: `routes/${name}`, mountedPrefix: undefined as string | undefined })), { name: "jobs.routes.ts", path: "modules/jobs/jobs.routes.ts", mountedPrefix: "/api/v1" }];
   const appComposition = readFileSync(new URL("../src/app.ts", import.meta.url), "utf8");
 
-  for (const file of routeFiles) {
+  for (const { name: file, path, mountedPrefix } of routeFiles) {
     const routerName = file.replace(".routes.ts", "");
-    const factoryName = `create${routerName[0]!.toUpperCase()}${routerName.slice(1)}Router`;
+    const factoryName = `create${routerName.split("-").map((part) => `${part[0]!.toUpperCase()}${part.slice(1)}`).join("")}Router`;
     assert.match(appComposition, new RegExp(`app\\.use\\([^;]*${factoryName}`), `${file} must be mounted by the application`);
-    const source = readFileSync(new URL(`../src/routes/${file}`, import.meta.url), "utf8");
-    const prefix = file === "auth.routes.ts" ? "/api/v1/auth" : file === "course.routes.ts" || file === "organization.routes.ts" ? "/api/v1" : "";
-    const routePattern = /\b(?:router|authenticated)\.(get|post|put|patch|delete)\s*\(\s*["']([^"']+)["']/g;
+    const source = readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
+    const routePattern = /\b(router|authenticated|auth)\.(get|post|put|patch|delete)\s*\(\s*["']([^"']+)["']/g;
     for (const match of source.matchAll(routePattern)) {
-      const actualPath = `${prefix}${match[2]}`.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, "{$1}");
+      const prefix = mountedPrefix ?? (file === "auth.routes.ts" ? "/api/v1/auth" : file === "payment-webhook.routes.ts" ? "/api/v1/payments/webhooks/razorpay" : match[1] === "auth" || ["course.routes.ts", "organization.routes.ts", "assessment.routes.ts", "marketplace.routes.ts", "payment.routes.ts"].includes(file) ? "/api/v1" : "");
+      const rawPath = file === "payment-webhook.routes.ts" ? "" : match[3];
+      const actualPath = `${prefix}${rawPath}`.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, "{$1}").replace(/\/$/, "");
       const openApiPath = actualPath.startsWith("/api/v1/") ? actualPath.slice("/api/v1".length) : actualPath;
-      const key = `${match[1]!.toUpperCase()} ${openApiPath}`;
+      const key = `${match[2]!.toUpperCase()} ${openApiPath}`;
       actual.add(key);
       if (!documented.has(key)) missing.push(`${file}: ${key}`);
     }

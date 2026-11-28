@@ -13,6 +13,16 @@ test("organization permission bundles are scoped and never include platform admi
   assert.equal(rolesAllow(["PLATFORM_ADMIN"], "member.manage"), false);
 });
 
+test("recruitment roles have least-privilege organization permissions", () => {
+  assert.equal(rolesAllow(["RECRUITER"], "applications.manage"), true);
+  assert.equal(rolesAllow(["RECRUITER"], "company.profile.manage"), false);
+  assert.equal(rolesAllow(["HIRING_MANAGER"], "interviews.manage"), true);
+  assert.equal(rolesAllow(["RECRUITMENT_REVIEWER"], "applications.read"), true);
+  assert.equal(rolesAllow(["RECRUITMENT_REVIEWER"], "applications.manage"), false);
+  assert.equal(rolesAllow(["RECRUITMENT_ADMIN"], "company.profile.manage"), true);
+  assert.equal(rolesAllow(["RECRUITMENT_ADMIN"], "jobs.listing.moderate"), false);
+});
+
 test("organization creation denies sessions without recent MFA", async () => {
   const middleware = requirePrivilegedMfa(loadConfig({ NODE_ENV: "test", MONGODB_URI: "mongodb://127.0.0.1:27017/lms_platform_test", MFA_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString("base64url") }));
   let status = 0; let body: unknown;

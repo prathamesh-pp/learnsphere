@@ -71,6 +71,7 @@ Do not turn `packages/shared` into a dumping ground for server domain models or 
 | Organizations | canonical organizations of kind institution, company, or program; invitations, company details/verification, branding, tenant policies | identity; tenant lifecycle and audit; no duplicate company or membership identity |
 | Learning | global or tenant-owned course definitions, catalog entries, cohorts/cohort memberships, enrollments, progress, reviews, certificates | assets, payment entitlement, assessment; emits enrollment/completion |
 | Assessment | assignments, submissions, quizzes, attempts, grades | learning enrollment and assets; emits grade/feedback events |
+| Completion and certificates | completion policies, eligibility snapshots, certificates, verification | lesson progress, graded assessments, organization branding, audit events |
 | Live learning | class schedule, participant admission, attendance, recording references | learning, identity, media adapter, jobs; never owns media bytes |
 | Career | profiles, jobs, applications | identity and consent; company is an organization and company membership is an organization membership |
 | Community | spaces, posts, post comments, reactions, user follows, moderation reports | identity, notifications, asset references |
@@ -110,6 +111,7 @@ Global course definitions are owned by the platform or an instructor under the a
 - Mongoose models define schema-level constraints and indexes. Domain services enforce workflows and cross-document rules. Avoid hidden side effects in middleware/hooks.
 - Use explicit error classes mapped to stable HTTP codes and a sanitized response. Helmet, strict CORS, rate limits, request size limits, secure cookies/tokens, CSRF protections where cookie auth applies, and safe logging are baseline controls.
 - OpenAPI 3.1 is generated from registered routes and the existing Zod request validators; a route-coverage test and stale-artifact check keep the published JSON aligned. The development API serves an interactive request explorer. The specification is documentation, never authorization.
+- Assessments are organization-course scoped. Separate assessment, question, attempt, and answer collections keep histories bounded and answer keys out of student DTOs. Enrolled students can start/resume server-timed attempts, autosave answers, and submit; objective responses are graded automatically and written responses require instructor grading. Result and answer review follows each assessment's visibility settings. This provides practical integrity controls, not proctoring or a guarantee against off-platform collaboration.
 
 ## Real-time architecture
 
@@ -183,3 +185,7 @@ Provider names, contracts, data regions, and budgets remain unresolved. Select p
 Before provisioning production, approve per-environment budgets and alert thresholds; this document intentionally sets no currency amount. Apply user/tenant quotas for storage, upload size/duration, message/search/AI usage, active sessions, and exports; retention ceilings for recordings and renditions; bounded queue concurrency and retry limits; per-provider request/participant-minute limits; and alerts for spend, egress, storage growth, queue age, and provider anomalies. Keep Razorpay credentials in sandbox only until a separate live-payment approval. Do not enable AI or production SFU/recording capacity before a cost owner and usage limits exist.
 
 AI remains deferred. When approved, a narrow provider adapter will isolate request/response contracts and capability configuration, but does not guarantee provider interchangeability. Keep provider credentials in the secret manager, send only permitted user-authorized context, record minimal usage metadata, and apply per-user/tenant quotas and retention controls.
+
+## Implemented course completion and certificates
+
+Completion uses each course's configurable lesson percentage, mandatory sections, required graded assessments, and minimum score. Optional instructor approval keeps enrollment active until approved. Completed records retain immutable evidence snapshots; later policy edits or archiving do not invalidate them. Certificate verification codes are random and stored as hashes for lookup, with the raw code excluded from ordinary model projections and returned only to the owning learner for link access. Public verification reveals only approved name, course, organization, issuer, dates, and status. PDFs are generated from snapshots on demand, include a QR link, and are not stored. The current rate limiter is process-local, and QR URLs are limited to 75 UTF-8 bytes.

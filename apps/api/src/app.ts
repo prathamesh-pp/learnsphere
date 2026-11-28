@@ -10,8 +10,15 @@ import { createHealthRouter } from "./routes/health.routes.js";
 import type { RequestHandler } from "express";
 import { createOrganizationRouter } from "./routes/organization.routes.js";
 import { createCourseRouter } from "./routes/course.routes.js";
+import { createAssessmentRouter } from "./routes/assessment.routes.js";
+import { createCertificateRouter } from "./routes/certificate.routes.js";
+import { createMarketplaceRouter } from "./routes/marketplace.routes.js";
+import { createPaymentWebhookRouter } from "./routes/payment-webhook.routes.js";
+import { createPaymentRouter } from "./routes/payment.routes.js";
 import { openApiDocument } from "./openapi/document.js";
 import { apiDocsHtml } from "./openapi/docs.js";
+import { createCommunityRouter } from "./routes/community.routes.js";
+import { createJobsRouter } from "./modules/jobs/jobs.routes.js";
 
 export type AppDependencies = Readonly<{
   checkDatabaseReady: () => Promise<boolean>;
@@ -35,18 +42,26 @@ export function createApp(config: AppConfig, dependencies: AppDependencies = {
   });
   app.use(helmet());
   app.use(cors({ origin: config.webOrigin, credentials: true }));
-  app.use(express.json({ limit: "1mb" }));
+  app.use("/api/v1/payments/webhooks/razorpay", express.raw({ type: "application/json", limit: "256kb" }), createPaymentWebhookRouter(config));
+  app.use(express.json({ limit: "1mb", verify: (request, _response, body) => { (request as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(body); } }));
   app.use(originProtection(config));
   // Health paths skip session lookup in the resolver; all routers remain after the global security chain.
   app.use(dependencies.resolveSession ?? resolveOptionalSession(config));
   app.use(csrfProtection());
   if (config.nodeEnv !== "production") {
     app.get("/api/openapi.json", (_request, response) => response.json(openApiDocument));
-    app.get("/api/docs", (_request, response) => response.type("html").send(apiDocsHtml));
+    app.get("/api/docs", (_request, response) => response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'").type("html").send(apiDocsHtml));
   }
   app.use("/api/v1/auth", createAuthRouter(config));
+  app.use("/api/v1", createMarketplaceRouter());
   app.use("/api/v1", createOrganizationRouter(config));
   app.use("/api/v1", createCourseRouter(config));
+  app.use("/api/v1", createAssessmentRouter(config));
+  app.use("/api/v1", createPaymentRouter(config));
+  app.use("/api/v1", createCommunityRouter(config));
+  app.use("/api/v1", createJobsRouter(config));
+  app.locals.publicWebOrigin = config.webOrigin;
+  app.use(createCertificateRouter(config));
   app.use(createHealthRouter(dependencies.checkDatabaseReady));
 
   app.use((_request, response) => {

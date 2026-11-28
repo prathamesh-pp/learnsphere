@@ -4,6 +4,7 @@ import type { Express } from "express";
 import { createApp } from "./app.js";
 import { connectDatabase, disconnectDatabase } from "./config/database.js";
 import type { AppConfig } from "./config/env.js";
+import { attachCommunityRealtime } from "./realtime/community-realtime.js";
 
 export class ApiStartupError extends Error {
   constructor() {
@@ -23,7 +24,7 @@ export type ServerDependencies = Readonly<{
   connectDatabase: (config: AppConfig) => Promise<void>;
   disconnectDatabase: () => Promise<void>;
   createApp: (config: AppConfig) => Express;
-  listen: (app: Express, port: number) => Promise<Server>;
+  listen: (app: Express, port: number, config: AppConfig) => Promise<Server>;
 }>;
 
 export type RunningApi = Readonly<{
@@ -35,7 +36,7 @@ const defaultDependencies: ServerDependencies = {
   connectDatabase,
   disconnectDatabase,
   createApp,
-  listen: listenHttpServer,
+  listen: (app, port, config) => listenHttpServer(app, port, config),
 };
 
 export async function startServer(
@@ -79,7 +80,7 @@ export async function startServer(
     }
 
     const app = dependencies.createApp(config);
-    server = await dependencies.listen(app, config.apiPort);
+    server = await dependencies.listen(app, config.apiPort, config);
 
     if (options.signal?.aborted) {
       await stop();
@@ -114,9 +115,10 @@ export async function startServer(
   }
 }
 
-function listenHttpServer(app: Express, port: number): Promise<Server> {
+function listenHttpServer(app: Express, port: number, config: AppConfig): Promise<Server> {
   return new Promise((resolve, reject) => {
     const server = createServer(app);
+    app.locals.realtime = attachCommunityRealtime(server, config);
     const onError = () => {
       server.off("listening", onListening);
       reject(new ApiStartupError());
