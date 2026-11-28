@@ -12,7 +12,9 @@
 - Idempotent creation/payment/submission requests accept an `Idempotency-Key`; server scopes it to principal + operation, stores outcome, and rejects conflicting reuse.
 - API versioning is explicit. Additive fields are backward compatible; breaking changes require a new major path or negotiated version and a deprecation window.
 
-## Request and response envelopes
+## Current HTTP contract and target conventions
+
+Current API operations generally return a JSON `data` object on success or `{ "error": { "code", "message" } }` on failure. The API sets a server-generated `x-request-id` response header. Validation errors intentionally use generic messages and do not return Zod internals. Success payload shapes and status codes vary by current endpoint; a normalized metadata envelope and published OpenAPI contract are follow-up work, not current behavior. Do not treat the target examples below as a claim that every existing route already follows them.
 
 Successful single-resource response:
 
@@ -132,8 +134,8 @@ The lesson content contract uses a `contentData` discriminated union (`text`, `v
 
 ## Documentation, compatibility, and API operations
 
-- Publish OpenAPI for REST with schemas, auth scopes, errors, pagination, and examples. Validate generated docs against Zod or maintain contract tests to prevent drift.
-- Provide request ID in response headers and error envelope; accept a client correlation ID only after sanitization and size limits.
+- `docs/architecture/openapi.json` is generated from the registered route contract and existing Zod request validators. Run `npm run openapi:generate` after route/schema edits and `npm run openapi:check` to validate structure, generated-file freshness, and route coverage. Development serves an interactive explorer at `/api/docs` and the JSON at `/api/openapi.json`; production does not mount these routes. Response schemas describe the existing envelopes without inventing unimplemented resource fields.
+- The API currently provides a server-generated `x-request-id` response header; it does not yet include the ID in every response envelope. Accept a client correlation ID only after sanitization and size limits.
 - Log method, route template, status, duration, principal/tenant pseudonymous IDs, and request ID. Do not log bodies, tokens, message text, or sensitive query values by default.
 - Add contract tests for authentication, tenant isolation, role/permission checks, idempotency, provider webhook verification, and schema compatibility. Add consumer compatibility tests before external API commitments.
 - Define API rate/availability limits and deprecation windows before third-party access is offered.

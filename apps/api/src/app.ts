@@ -10,6 +10,8 @@ import { createHealthRouter } from "./routes/health.routes.js";
 import type { RequestHandler } from "express";
 import { createOrganizationRouter } from "./routes/organization.routes.js";
 import { createCourseRouter } from "./routes/course.routes.js";
+import { openApiDocument } from "./openapi/document.js";
+import { apiDocsHtml } from "./openapi/docs.js";
 
 export type AppDependencies = Readonly<{
   checkDatabaseReady: () => Promise<boolean>;
@@ -38,6 +40,10 @@ export function createApp(config: AppConfig, dependencies: AppDependencies = {
   // Health paths skip session lookup in the resolver; all routers remain after the global security chain.
   app.use(dependencies.resolveSession ?? resolveOptionalSession(config));
   app.use(csrfProtection());
+  if (config.nodeEnv !== "production") {
+    app.get("/api/openapi.json", (_request, response) => response.json(openApiDocument));
+    app.get("/api/docs", (_request, response) => response.type("html").send(apiDocsHtml));
+  }
   app.use("/api/v1/auth", createAuthRouter(config));
   app.use("/api/v1", createOrganizationRouter(config));
   app.use("/api/v1", createCourseRouter(config));
@@ -52,6 +58,15 @@ export function createApp(config: AppConfig, dependencies: AppDependencies = {
     const status = errorType === "entity.too.large" ? 413 : errorType === "entity.parse.failed" ? 400 : 500;
     const code = status === 413 ? "PAYLOAD_TOO_LARGE" : status === 400 ? "INVALID_JSON" : "INTERNAL_ERROR";
     const message = status === 413 ? "Request body is too large." : status === 400 ? "Request body is invalid." : "An unexpected error occurred.";
+    if (status === 500) {
+      console.error(JSON.stringify({
+        level: "error",
+        event: "http.unhandled_error",
+        requestId: _request.auditRequestId,
+        method: _request.method,
+        status,
+      }));
+    }
     response.status(status).json({ error: { code, message } });
   });
 

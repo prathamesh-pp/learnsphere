@@ -4,15 +4,7 @@ import { createAuthController } from "../controllers/auth.controller.js";
 import { createAuthRateLimiter } from "../middleware/auth-rate-limit.middleware.js";
 import { createAuthenticatedRouter } from "./authenticated.router.js";
 import { loginSchema, recoveryInitiationSchema, registrationSchema, totpVerifySchema } from "../validators/auth.validators.js";
-
-function validateBody<T>(schema: { safeParse: (input: unknown) => { success: true; data: T } | { success: false } }) {
-  return (request: import("express").Request, response: import("express").Response, next: import("express").NextFunction): void => {
-    const parsed = schema.safeParse(request.body);
-    if (!parsed.success) { response.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Request input is invalid." } }); return; }
-    request.body = parsed.data;
-    next();
-  };
-}
+import { validateBody } from "../middleware/validate.middleware.js";
 
 export function createAuthRouter(config: AppConfig): Router {
   const router = Router();

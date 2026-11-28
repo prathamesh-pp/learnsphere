@@ -2,17 +2,82 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import test from "node:test";
 import type { Server } from "node:http";
+import { readFileSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { Types } from "mongoose";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config/env.js";
 import { AuthSessionModel } from "../src/models/auth-session.model.js";
 import { sha256 } from "../src/services/session.service.js";
+import { getDocumentedRouteKeys, openApiDocument, validateOpenApiDocument } from "../src/openapi/document.js";
 
 const config = loadConfig({
   NODE_ENV: "test",
   MONGODB_URI: "mongodb://127.0.0.1:27017/lms_platform_test",
   WEB_ORIGIN: "http://localhost:5173",
   MFA_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64url"),
+});
+
+test("OpenAPI document is structurally valid and covers every registered route", () => {
+  assert.deepEqual(validateOpenApiDocument(), []);
+  assert.equal(openApiDocument.openapi, "3.1.0");
+  const routeDirectory = fileURLToPath(new URL("../src/routes/", import.meta.url));
+  const documented = getDocumentedRouteKeys();
+  const actual = new Set<string>();
+  const missing: string[] = [];
+  const routeFiles = readdirSync(routeDirectory).filter((name) => name.endsWith(".routes.ts"));
+  const appComposition = readFileSync(new URL("../src/app.ts", import.meta.url), "utf8");
+
+  for (const file of routeFiles) {
+    const routerName = file.replace(".routes.ts", "");
+    const factoryName = `create${routerName[0]!.toUpperCase()}${routerName.slice(1)}Router`;
+    assert.match(appComposition, new RegExp(`app\\.use\\([^;]*${factoryName}`), `${file} must be mounted by the application`);
+    const source = readFileSync(new URL(`../src/routes/${file}`, import.meta.url), "utf8");
+    const prefix = file === "auth.routes.ts" ? "/api/v1/auth" : file === "course.routes.ts" || file === "organization.routes.ts" ? "/api/v1" : "";
+    const routePattern = /\b(?:router|authenticated)\.(get|post|put|patch|delete)\s*\(\s*["']([^"']+)["']/g;
+    for (const match of source.matchAll(routePattern)) {
+      const actualPath = `${prefix}${match[2]}`.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, "{$1}");
+      const openApiPath = actualPath.startsWith("/api/v1/") ? actualPath.slice("/api/v1".length) : actualPath;
+      const key = `${match[1]!.toUpperCase()} ${openApiPath}`;
+      actual.add(key);
+      if (!documented.has(key)) missing.push(`${file}: ${key}`);
+    }
+  }
+
+  assert.deepEqual(missing, [], `Undocumented registered routes: ${missing.join(", ")}`);
+  assert.deepEqual([...documented].filter((key) => !actual.has(key)), [], "OpenAPI must not contain routes that are not registered.");
+});
+
+test("interactive API docs and the generated specification are served outside production", async () => {
+  await withHttpServer(async (baseUrl) => {
+    const docs = await fetch(`${baseUrl}/api/docs`);
+    assert.equal(docs.status, 200);
+    assert.match(docs.headers.get("content-type") ?? "", /text\/html/);
+    assert.match(await docs.text(), /Interactive reference/);
+
+    const response = await fetch(`${baseUrl}/api/openapi.json`);
+    assert.equal(response.status, 200);
+    const document = await response.json() as typeof openApiDocument;
+    assert.equal(document.openapi, "3.1.0");
+    assert.ok("/auth/login" in document.paths);
+  });
+});
+
+test("interactive API docs are not mounted in production", async () => {
+  const productionConfig = { ...config, nodeEnv: "production" as const };
+  const server = createApp(productionConfig, { checkDatabaseReady: async () => true }).listen(0) as Server;
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  try {
+    const response = await fetch(`http://127.0.0.1:${address.port}/api/docs`);
+    assert.equal(response.status, 404);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+      server.closeIdleConnections();
+    });
+  }
 });
 
 async function withHttpServer(run: (baseUrl: string) => Promise<void>): Promise<void> {
@@ -115,6 +180,42 @@ test("readiness hides dependency error details", async () => {
   }
 });
 
+test("unexpected HTTP failures use the request ID and log no error message", async () => {
+  const app = createApp(config, {
+    checkDatabaseReady: async () => true,
+    resolveSession: (_request, _response, next) => next(new Error("sensitive internal detail")),
+  });
+  const server = app.listen(0) as Server;
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const originalError = console.error;
+  let logLine = "";
+  console.error = (value?: unknown) => { logLine = String(value); };
+
+  try {
+    const response = await fetch(`http://127.0.0.1:${address.port}/unexpected`);
+    assert.equal(response.status, 500);
+    assert.deepEqual(await response.json(), { error: { code: "INTERNAL_ERROR", message: "An unexpected error occurred." } });
+    const requestId = response.headers.get("x-request-id");
+    assert.ok(requestId);
+    assert.deepEqual(JSON.parse(logLine), {
+      level: "error",
+      event: "http.unhandled_error",
+      requestId,
+      method: "GET",
+      status: 500,
+    });
+    assert.doesNotMatch(logLine, /sensitive internal detail/);
+  } finally {
+    console.error = originalError;
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+      server.closeIdleConnections();
+    });
+  }
+});
+
 test("auth API rejects untrusted origins and role self-assignment before persistence", async () => {
   await withHttpServer(async (baseUrl) => {
     const originRejected = await fetch(`${baseUrl}/api/v1/auth/register`, {
@@ -132,6 +233,18 @@ test("auth API rejects untrusted origins and role self-assignment before persist
     assert.equal(roleRejected.status, 400);
     const body = await roleRejected.text();
     assert.doesNotMatch(body, /PLATFORM_ADMIN|password|secret/);
+  });
+});
+
+test("request validation returns one generic error envelope", async () => {
+  await withHttpServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/v1/auth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "http://localhost:5173" },
+      body: JSON.stringify({ email: "not-an-email", displayName: "", password: "short" }),
+    });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { error: { code: "VALIDATION_ERROR", message: "Request input is invalid." } });
   });
 });
 

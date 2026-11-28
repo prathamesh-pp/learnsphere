@@ -6,21 +6,8 @@ import { requireManagedCourse, requireManagedCourseList } from "../middleware/co
 import { createCourseSchema, createLessonSchema, cursorQuerySchema, discoveryQuerySchema, lessonMoveSchema, lessonOrderSchema, lessonSchema, sectionOrderSchema, sectionSchema, updateCourseSchema, updateSectionSchema, videoProgressSchema } from "../validators/course.validators.js";
 import { uploadGrantSchema } from "../validators/media.validators.js";
 import { createAuthenticatedRouter } from "./authenticated.router.js";
+import { validateBody, validateQuery } from "../middleware/validate.middleware.js";
 
-function validateBody(schema: { safeParse: (input: unknown) => { success: true; data: unknown } | { success: false } }) {
-  return (req: import("express").Request, res: import("express").Response, next: import("express").NextFunction) => {
-    const parsed = schema.safeParse(req.body);
-    if (!parsed.success) { res.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Request input is invalid." } }); return; }
-    req.body = parsed.data; next();
-  };
-}
-function validateQuery(schema: { safeParse: (input: unknown) => { success: true; data: unknown } | { success: false } }, handler: import("express").RequestHandler) {
-  return (req: import("express").Request, res: import("express").Response, next: import("express").NextFunction) => {
-    const parsed = schema.safeParse(req.query);
-    if (!parsed.success) { res.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Request input is invalid." } }); return; }
-    req.query = parsed.data as unknown as typeof req.query; handler(req, res, next);
-  };
-}
 export function createCourseRouter(config: AppConfig) {
   const router: Router = createAuthenticatedRouter(config);
   router.post("/organizations/:organizationId/courses", requireOrganizationPermission("course.create", config), validateBody(createCourseSchema), controller.create);

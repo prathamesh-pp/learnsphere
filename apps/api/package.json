@@ -9,7 +9,9 @@
     "start": "node dist/main.js",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
     "test": "node --import tsx --test test/*.test.ts",
-    "test:integration": "node --import tsx --test test/integration/*.test.ts"
+    "test:integration": "node --import tsx --test test/integration/*.test.ts",
+    "openapi:check": "node --import tsx src/openapi/validate-cli.ts",
+    "openapi:generate": "node --import tsx src/openapi/generate-cli.ts"
   },
   "dependencies": {
     "@lms/shared": "*",

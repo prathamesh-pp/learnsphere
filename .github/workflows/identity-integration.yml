@@ -12,30 +12,71 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
       - run: npm ci
       - name: Start disposable single-node MongoDB replica set
         run: |
-          docker run -d --rm --name learnsphere-mongo -p 27017:27017 mongo:8.0 mongod --replSet rs0 --bind_ip_all
-          for attempt in $(seq 1 30); do
-            if docker exec learnsphere-mongo mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok' >/dev/null 2>&1; then break; fi
+          set -euo pipefail
+          docker run -d --name learnsphere-mongo -p 27017:27017 mongo:8.0 mongod --replSet rs0 --bind_ip_all
+
+          ready=false
+          for attempt in $(seq 1 60); do
+            if ! docker inspect --format '{{.State.Running}}' learnsphere-mongo 2>/dev/null | grep -q true; then
+              echo "MongoDB container exited before accepting connections." >&2
+              docker logs learnsphere-mongo >&2 || true
+              exit 1
+            fi
+            if docker exec learnsphere-mongo mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok' 2>/dev/null | grep -q 1; then
+              ready=true
+              break
+            fi
             sleep 2
           done
-          docker exec learnsphere-mongo mongosh --quiet --eval 'rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "127.0.0.1:27017" }] })'
+          if [ "$ready" != true ]; then
+            echo "MongoDB did not accept connections within 120 seconds." >&2
+            docker logs learnsphere-mongo >&2 || true
+            exit 1
+          fi
+
+          docker exec learnsphere-mongo mongosh --quiet --eval '
+            try { rs.status(); }
+            catch (error) {
+              if (error.code === 94 || error.codeName === "NotYetInitialized") {
+                rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "127.0.0.1:27017" }] });
+              } else { throw error; }
+            }
+          '
+          primary=false
           for attempt in $(seq 1 30); do
-            if docker exec learnsphere-mongo mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep -q true; then exit 0; fi
+            if ! docker inspect --format '{{.State.Running}}' learnsphere-mongo 2>/dev/null | grep -q true; then
+              echo "MongoDB container exited while waiting for a writable primary." >&2
+              docker logs learnsphere-mongo >&2 || true
+              exit 1
+            fi
+            if docker exec learnsphere-mongo mongosh --quiet --eval 'db.hello().isWritablePrimary' 2>/dev/null | grep -q true; then
+              primary=true
+              break
+            fi
             sleep 2
           done
-          echo "MongoDB replica set did not become primary" >&2
-          exit 1
+          if [ "$primary" != true ]; then
+            echo "MongoDB replica set did not elect a writable primary within 60 seconds." >&2
+            docker logs learnsphere-mongo >&2 || true
+            exit 1
+          fi
       - name: Run isolated identity integration suite
         env:
           LMS_INTEGRATION_MONGODB_URI: mongodb://127.0.0.1:27017/learnsphere_phase2_test?replicaSet=rs0
         run: npm run test:integration
+      - name: Capture MongoDB diagnostics on failure
+        if: failure()
+        run: |
+          docker inspect --format 'container={{.Name}} state={{.State.Status}} exit_code={{.State.ExitCode}} oom_killed={{.State.OOMKilled}}' learnsphere-mongo >&2 || true
+          docker logs learnsphere-mongo >&2 || true
       - name: Remove disposable MongoDB container
         if: always()
         run: docker rm -f learnsphere-mongo || true

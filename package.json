@@ -14,7 +14,10 @@
     "build": "npm run build --workspace @lms/shared && npm run build --workspace @lms/web && npm run build --workspace @lms/api",
     "typecheck": "npm run typecheck --workspace @lms/shared && npm run typecheck --workspace @lms/api && npm run typecheck --workspace @lms/web",
     "test": "npm run test --workspace @lms/api",
-    "test:integration": "npm run test:integration --workspace @lms/api"
+    "test:integration": "npm run test:integration --workspace @lms/api",
+    "openapi:check": "npm run openapi:check --workspace @lms/api",
+    "openapi:generate": "npm run openapi:generate --workspace @lms/api",
+    "verify": "node scripts/verify.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"

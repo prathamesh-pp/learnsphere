@@ -109,7 +109,7 @@ Global course definitions are owned by the platform or an instructor under the a
 - Web authentication uses server-side sessions in secure `HttpOnly`, `Secure`, `SameSite` cookies. Unsafe requests use CSRF tokens and Origin checks; session IDs rotate after login, privilege changes, and recovery, and are revocable server-side. Organization/company/platform administrators require MFA. Account recovery uses single-use, expiring, hashed recovery tokens delivered through an approved real email provider, avoids account enumeration, is rate-limited, and revokes existing sessions after successful recovery.
 - Mongoose models define schema-level constraints and indexes. Domain services enforce workflows and cross-document rules. Avoid hidden side effects in middleware/hooks.
 - Use explicit error classes mapped to stable HTTP codes and a sanitized response. Helmet, strict CORS, rate limits, request size limits, secure cookies/tokens, CSRF protections where cookie auth applies, and safe logging are baseline controls.
-- Add OpenAPI documentation generated from or checked against validation contracts; never treat the specification as authorization.
+- OpenAPI 3.1 is generated from registered routes and the existing Zod request validators; a route-coverage test and stale-artifact check keep the published JSON aligned. The development API serves an interactive request explorer. The specification is documentation, never authorization.
 
 ## Real-time architecture
 
