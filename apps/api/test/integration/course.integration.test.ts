@@ -221,7 +221,7 @@ test("verified Razorpay capture fulfills a paid marketplace order once and dedup
   assert.deepEqual(await processRazorpayWebhook(testPaymentConfig, rawBody, signature, eventId), { accepted: true, duplicate: true });
   assert.equal((await PaymentModel.findById(payment!._id))?.status, "CAPTURED");
   assert.equal((await OrderModel.findById(order!._id))?.status, "PAID");
-  assert.equal(await EnrollmentModel.countDocuments({ tenantId: org._id, courseId: course._id, studentId: learner._id, status: "active" }), 1);
+  assert.equal(await EnrollmentModel.countDocuments({ tenantId: org._id, courseId: new Types.ObjectId(courseId), studentId: learner._id, status: "active" }), 1);
 });
 
 test("duplicate enrollment is idempotent and archived course is no longer discoverable", async () => {
@@ -546,6 +546,7 @@ test("assessment lifecycle isolates enrollment, autosaves answers, grades object
   const org = await organization(owner._id, [{ userId: teacher._id, roles: ["INSTRUCTOR"] }, { userId: student._id, roles: ["STUDENT"] }]);
   const course = await createCourse(teacher.id, org.id, { ...courseInput, slug: `assessment-${counter}` }, `req-${runId}`);
   const courseId = String(course.id); courseIds.push(new Types.ObjectId(courseId));
+  await createLesson(teacher.id, courseId, lessonInput("Assessment course lesson", "Assessment eligibility requires a published course with at least one lesson."), `req-${runId}`);
   await publishCourse(teacher.id, courseId, `req-${runId}`);
   await enrollInCourse(student.id, courseId, `req-${runId}`);
   const draft = await createAssessment(teacher.id, courseId, { title: "Systems checkpoint", description: "", instructions: "Answer both questions", type: "graded_quiz", passingPercentage: 70, durationMinutes: null, attemptLimit: 1, availableFrom: null, availableUntil: null, randomizeQuestions: false, allowAnswerReview: true, resultVisibility: "after_grading" });
