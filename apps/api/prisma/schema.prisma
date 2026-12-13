@@ -1,0 +1,1705 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// IDs intentionally retain the current 24-character ObjectId API shape. The
+// database default uses PostgreSQL's built-in UUID/MD5 functions and is not a
+// security token. Imports may supply the original source ID explicitly.
+enum AccountStatus {
+  active
+  suspended
+  deleted
+}
+
+enum OrganizationKind {
+  institution
+  company
+  program
+}
+
+enum OrganizationStatus {
+  active
+  suspended
+  archived
+}
+
+enum MembershipStatus {
+  active
+  suspended
+  left
+}
+
+enum OrganizationRole {
+  STUDENT
+  INSTRUCTOR
+  RECRUITER
+  HIRING_MANAGER
+  RECRUITMENT_REVIEWER
+  RECRUITMENT_ADMIN
+  COMPANY_ADMIN
+  MENTOR
+  ORGANIZATION_ADMIN
+}
+
+enum InvitationStatus {
+  pending
+  accepted
+  revoked
+  expired
+}
+
+enum CourseStatus {
+  draft
+  published
+  archived
+}
+
+enum CourseDifficulty {
+  beginner
+  intermediate
+  advanced
+}
+
+enum CourseOwnerScope {
+  organization
+  platform
+}
+
+enum CoursePricingMode {
+  FREE
+  PAID
+}
+
+enum CertificateIssuance {
+  automatic
+  instructor
+}
+
+enum AssessmentResultVisibility {
+  immediate
+  after_grading
+  instructor_only
+}
+
+enum LessonContentType {
+  text
+  video
+  document
+  resource
+  external_link
+  external_video
+  resources
+}
+
+enum LessonStatus {
+  draft
+  published
+}
+
+enum EnrollmentStatus {
+  active
+  completed
+  revoked
+}
+
+enum AssessmentType {
+  practice_quiz
+  graded_quiz
+  timed_exam
+  assignment
+}
+
+enum AssessmentStatus {
+  draft
+  published
+  archived
+}
+
+enum QuestionType {
+  single_choice
+  multiple_select
+  true_false
+  short_answer
+  long_answer
+  fill_blank
+}
+
+enum AttemptState {
+  IN_PROGRESS
+  SUBMITTED
+  AUTO_SUBMITTED
+  GRADED
+  EXPIRED
+}
+
+enum GradingStatus {
+  not_started
+  needs_review
+  in_progress
+  finalized
+}
+
+enum CompletionStatus {
+  pending_approval
+  completed
+}
+
+enum CertificateStatus {
+  ISSUED
+  REVOKED
+  EXPIRED
+}
+
+enum MediaPurpose {
+  video
+  document
+  resource
+}
+
+enum MediaResourceType {
+  video
+  raw
+}
+
+enum MediaState {
+  ready
+  deletion_requested
+  deleted
+}
+
+enum UploadIntentState {
+  pending
+  finalized
+  failed
+  rejected
+  expired
+}
+
+enum DiscountType {
+  percentage
+  fixed_paise
+}
+
+enum OrderStatus {
+  CREATED
+  PAYMENT_PENDING
+  PAID
+  FAILED
+  CANCELLED
+  REFUND_PENDING
+  PARTIALLY_REFUNDED
+  REFUNDED
+}
+
+enum PaymentProvider {
+  razorpay
+}
+
+enum PaymentStatus {
+  PENDING
+  CAPTURED
+  FAILED
+  REFUND_PENDING
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum RefundStatus {
+  REQUESTED
+  PROCESSING
+  PENDING_PROVIDER
+  SUCCEEDED
+  FAILED
+  REJECTED
+}
+
+enum WebhookProcessingResult {
+  received
+  processing
+  processed
+  failed
+}
+
+enum SocialVisibility {
+  public
+  connections
+  private
+}
+
+enum RelationKind {
+  follow
+  connection
+  block
+}
+
+enum RelationStatus {
+  pending
+  accepted
+}
+
+enum PostVisibility {
+  public
+  connections
+  organization
+}
+
+enum CommunityPrivacy {
+  public
+  private
+}
+
+enum CommunityRole {
+  OWNER
+  MODERATOR
+  MEMBER
+}
+
+enum CommunityMembershipStatus {
+  pending
+  active
+  removed
+}
+
+enum ConversationRole {
+  OWNER
+  MEMBER
+}
+
+enum ReportTargetType {
+  user
+  post
+  comment
+  message
+  community
+}
+
+enum ReportStatus {
+  open
+  reviewed
+  resolved
+  dismissed
+}
+
+enum EmploymentStatus {
+  student
+  seeking
+  employed
+  career_break
+  other
+}
+
+enum SkillLevel {
+  beginner
+  intermediate
+  advanced
+  expert
+}
+
+enum JobSizeRange {
+  one_to_ten                       @map("1-10")
+  eleven_to_fifty                  @map("11-50")
+  fifty_one_to_two_hundred         @map("51-200")
+  two_hundred_one_to_five_hundred  @map("201-500")
+  five_hundred_one_to_one_thousand @map("501-1000")
+  one_thousand_plus                @map("1000+")
+  undisclosed
+}
+
+enum JobEmploymentType {
+  full_time
+  part_time
+  contract
+  temporary
+  internship
+}
+
+enum OpportunityType {
+  JOB
+  INTERNSHIP
+}
+
+enum WorkMode {
+  remote
+  hybrid
+  onsite
+}
+
+enum JobStatus {
+  DRAFT
+  PENDING_REVIEW
+  PUBLISHED
+  PAUSED
+  CLOSED
+  ARCHIVED
+  REJECTED
+}
+
+enum JobApplicationStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  SHORTLISTED
+  INTERVIEW
+  SELECTED
+  OFFERED
+  HIRED
+  REJECTED
+  WITHDRAWN
+}
+
+enum JobApplicationEventKind {
+  submitted
+  status_changed
+  withdrawn
+}
+
+enum InterviewType {
+  online
+  phone
+  in_person
+}
+
+enum InterviewStatus {
+  SCHEDULED
+  CANCELLED
+  COMPLETED
+}
+
+model User {
+  id                      String                        @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  emailNormalized         String                        @unique @db.VarChar(320)
+  displayName             String                        @db.VarChar(100)
+  status                  AccountStatus                 @default(active)
+  emailVerifiedAt         DateTime?                     @db.Timestamptz(3)
+  createdAt               DateTime                      @default(now()) @db.Timestamptz(3)
+  updatedAt               DateTime                      @updatedAt @db.Timestamptz(3)
+  credential              UserCredential?
+  sessions                AuthSession[]
+  platformGrants          PlatformGrant[]
+  createdOrganizations    Organization[]                @relation("OrganizationCreator")
+  memberships             OrganizationMembership[]
+  membershipsInvited      OrganizationMembership[]      @relation("MembershipInviter")
+  invitationsSent         OrganizationInvitation[]      @relation("InvitationSender")
+  invitationsAccepted     OrganizationInvitation[]      @relation("InvitationAcceptor")
+  auditEvents             AuditEvent[]
+  ownedCourses            Course[]                      @relation("CourseOwner")
+  createdCourses          Course[]                      @relation("CourseCreator")
+  createdAssessments      Assessment[]
+  enrollments             Enrollment[]
+  progressRecords         LessonProgress[]
+  assessmentAttempts      AssessmentAttempt[]
+  gradedAttempts          AssessmentAttempt[]           @relation("AttemptGrader")
+  assessmentAnswers       AssessmentAnswer[]
+  gradedAnswers           AssessmentAnswer[]            @relation("AnswerGrader")
+  approvedCompletions     CourseCompletion[]            @relation("CompletionApprover")
+  studentCompletions      CourseCompletion[]
+  certificates            Certificate[]
+  revokedCertificates     Certificate[]                 @relation("CertificateRevoker")
+  cartItems               CartItem[]
+  couponsCreated          Coupon[]
+  couponRedemptions       CouponRedemption[]
+  orders                  Order[]
+  payments                Payment[]
+  refunds                 Refund[]
+  refundsReviewed         Refund[]                      @relation("RefundReviewer")
+  socialProfile           SocialProfile?
+  relationsFrom           SocialRelation[]              @relation("RelationFrom")
+  relationsTo             SocialRelation[]              @relation("RelationTo")
+  posts                   SocialPost[]
+  comments                SocialComment[]
+  communitiesOwned        Community[]
+  communityMemberships    CommunityMembership[]
+  conversationsCreated    Conversation[]
+  conversationMemberships ConversationMember[]
+  messages                SocialMessage[]
+  notifications           SocialNotification[]          @relation("NotificationRecipient")
+  notificationsActed      SocialNotification[]          @relation("NotificationActor")
+  notificationPreference  SocialNotificationPreference?
+  reports                 SocialReport[]
+  jobListingsCreated      JobListing[]                  @relation("ListingCreator")
+  jobListingsUpdated      JobListing[]                  @relation("ListingUpdater")
+  instructedOrderItems    OrderItem[]
+  jobApplications         JobApplication[]
+  applicationEvents       JobApplicationEvent[]
+  applicationNotes        JobApplicationNote[]
+  savedJobs               SavedJob[]
+  interviewsCreated       JobInterview[]                @relation("InterviewCreator")
+  interviewAssignments    JobInterviewInterviewer[]
+  uploadedMediaAssets     MediaAsset[]
+  mediaUploadIntents      MediaUploadIntent[]
+
+  @@map("users")
+}
+
+model UserCredential {
+  id                         String       @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  userId                     String       @unique @db.VarChar(24)
+  passwordHash               String       @db.VarChar(512)
+  passwordChangedAt          DateTime     @db.Timestamptz(3)
+  mfaEnabled                 Boolean      @default(false)
+  totpSecretEncrypted        String?      @db.VarChar(2048)
+  pendingTotpSecretEncrypted String?      @db.VarChar(2048)
+  pendingTotpSessionId       String?      @db.VarChar(24)
+  pendingTotpExpiresAt       DateTime?    @db.Timestamptz(3)
+  recoveryCodeHashes         String[]     @default([])
+  lastTotpStep               BigInt?
+  createdAt                  DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt                  DateTime     @updatedAt @db.Timestamptz(3)
+  user                       User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  pendingTotpSession         AuthSession? @relation("PendingTotpSession", fields: [pendingTotpSessionId], references: [id], onDelete: SetNull)
+
+  @@map("usercredentials")
+}
+
+model AuthSession {
+  id                String           @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  userId            String           @db.VarChar(24)
+  tokenHash         String           @unique @db.VarChar(64)
+  csrfTokenHash     String           @db.VarChar(64)
+  lastSeenAt        DateTime         @db.Timestamptz(3)
+  expiresAt         DateTime         @db.Timestamptz(3)
+  absoluteExpiresAt DateTime         @db.Timestamptz(3)
+  revokedAt         DateTime?        @db.Timestamptz(3)
+  mfaVerifiedAt     DateTime?        @db.Timestamptz(3)
+  createdAt         DateTime         @default(now()) @db.Timestamptz(3)
+  user              User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  pendingTotpFor    UserCredential[] @relation("PendingTotpSession")
+
+  @@index([userId, expiresAt])
+  @@index([expiresAt])
+  @@map("authsessions")
+}
+
+model PlatformGrant {
+  id          String    @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  userId      String    @db.VarChar(24)
+  roleKey     String    @db.VarChar(40)
+  permissions String[]
+  startsAt    DateTime  @db.Timestamptz(3)
+  expiresAt   DateTime  @db.Timestamptz(3)
+  revokedAt   DateTime? @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, roleKey, revokedAt, startsAt, expiresAt])
+  @@map("platformgrants")
+}
+
+model Organization {
+  id                   String                   @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  slug                 String                   @unique @db.VarChar(80)
+  name                 String                   @db.VarChar(120)
+  kind                 OrganizationKind
+  status               OrganizationStatus       @default(active)
+  settings             Json                     @default("{}") @db.JsonB
+  authorizationVersion Int                      @default(0)
+  createdBy            String                   @db.VarChar(24)
+  createdAt            DateTime                 @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime                 @updatedAt @db.Timestamptz(3)
+  creator              User                     @relation("OrganizationCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  memberships          OrganizationMembership[]
+  invitations          OrganizationInvitation[]
+  auditEvents          AuditEvent[]
+  courses              Course[]
+  lessons              Lesson[]
+  enrollments          Enrollment[]
+  lessonProgress       LessonProgress[]
+  assessments          Assessment[]
+  questions            AssessmentQuestion[]
+  attempts             AssessmentAttempt[]
+  answers              AssessmentAnswer[]
+  completions          CourseCompletion[]
+  certificates         Certificate[]
+  mediaAssets          MediaAsset[]
+  uploadIntents        MediaUploadIntent[]
+  coupons              Coupon[]
+  orderItems           OrderItem[]
+  socialPosts          SocialPost[]
+  communities          Community[]
+  jobProfile           JobCompanyProfile?
+  jobListings          JobListing[]
+  jobApplications      JobApplication[]
+  applicationEvents    JobApplicationEvent[]
+  applicationNotes     JobApplicationNote[]
+  interviews           JobInterview[]
+
+  @@index([status, kind])
+  @@map("organizations")
+}
+
+model OrganizationMembership {
+  id                   String                       @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  tenantId             String                       @db.VarChar(24)
+  userId               String                       @db.VarChar(24)
+  status               MembershipStatus             @default(active)
+  joinedAt             DateTime                     @default(now()) @db.Timestamptz(3)
+  invitedBy            String?                      @db.VarChar(24)
+  authorizationVersion Int                          @default(0)
+  createdAt            DateTime                     @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime                     @updatedAt @db.Timestamptz(3)
+  organization         Organization                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user                 User                         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  inviter              User?                        @relation("MembershipInviter", fields: [invitedBy], references: [id], onDelete: SetNull)
+  roleBindings         OrganizationMembershipRole[]
+
+  @@unique([tenantId, userId])
+  @@index([userId, status])
+  @@index([tenantId, status])
+  @@map("organizationmemberships")
+}
+
+model OrganizationMembershipRole {
+  membershipId String                 @db.VarChar(24)
+  role         OrganizationRole
+  membership   OrganizationMembership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+
+  @@id([membershipId, role])
+  @@index([role, membershipId])
+  @@map("organization_membership_roles")
+}
+
+model OrganizationInvitation {
+  id              String                       @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  tenantId        String                       @db.VarChar(24)
+  emailNormalized String                       @db.VarChar(320)
+  tokenHash       String                       @unique @db.VarChar(64)
+  invitedBy       String                       @db.VarChar(24)
+  acceptedBy      String?                      @db.VarChar(24)
+  status          InvitationStatus             @default(pending)
+  expiresAt       DateTime                     @db.Timestamptz(3)
+  acceptedAt      DateTime?                    @db.Timestamptz(3)
+  createdAt       DateTime                     @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime                     @updatedAt @db.Timestamptz(3)
+  organization    Organization                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  sender          User                         @relation("InvitationSender", fields: [invitedBy], references: [id], onDelete: Restrict)
+  acceptor        User?                        @relation("InvitationAcceptor", fields: [acceptedBy], references: [id], onDelete: SetNull)
+  roleBindings    OrganizationInvitationRole[]
+
+  @@index([tenantId, emailNormalized, status])
+  @@index([expiresAt, status])
+  @@map("organizationinvitations")
+}
+
+model OrganizationInvitationRole {
+  invitationId String                 @db.VarChar(24)
+  role         OrganizationRole
+  invitation   OrganizationInvitation @relation(fields: [invitationId], references: [id], onDelete: Cascade)
+
+  @@id([invitationId, role])
+  @@map("organization_invitation_roles")
+}
+
+model AuditEvent {
+  id           String        @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  tenantId     String?       @db.VarChar(24)
+  actorId      String?       @db.VarChar(24)
+  action       String        @db.VarChar(100)
+  resourceType String        @db.VarChar(80)
+  resourceId   String?       @db.VarChar(100)
+  requestId    String        @db.VarChar(100)
+  occurredAt   DateTime      @default(now()) @db.Timestamptz(3)
+  metadata     Json          @default("{}") @db.JsonB
+  tenant       Organization? @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  actor        User?         @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, occurredAt(sort: Desc)])
+  @@index([actorId, occurredAt(sort: Desc)])
+  @@index([resourceType, resourceId, occurredAt(sort: Desc)])
+  @@map("auditevents")
+}
+
+model Course {
+  id                          String                     @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  ownerScope                  CourseOwnerScope
+  tenantId                    String?                    @db.VarChar(24)
+  ownerId                     String                     @db.VarChar(24)
+  createdBy                   String                     @db.VarChar(24)
+  title                       String                     @db.VarChar(160)
+  slug                        String                     @db.VarChar(120)
+  shortDescription            String                     @db.VarChar(280)
+  description                 String                     @db.VarChar(20000)
+  learningObjectives          String[]                   @default([])
+  prerequisites               String[]                   @default([])
+  category                    String                     @db.VarChar(80)
+  subcategory                 String                     @default("") @db.VarChar(80)
+  difficulty                  CourseDifficulty
+  language                    String                     @default("en") @db.VarChar(16)
+  thumbnailReference          String?                    @db.VarChar(2048)
+  status                      CourseStatus               @default(draft)
+  publishedAt                 DateTime?                  @db.Timestamptz(3)
+  estimatedDurationMinutes    Int                        @default(0)
+  tags                        String[]                   @default([])
+  pricingMode                 CoursePricingMode          @default(FREE)
+  pricePaise                  BigInt                     @default(0)
+  originalPricePaise          BigInt?
+  offerStartsAt               DateTime?                  @db.Timestamptz(3)
+  offerEndsAt                 DateTime?                  @db.Timestamptz(3)
+  refundWindowDays            Int                        @default(7)
+  pricingAvailable            Boolean                    @default(true)
+  mutationVersion             Int                        @default(0)
+  enrollmentVersion           Int                        @default(0)
+  requiredLessonPercentage    Float                      @default(100)
+  minimumAssessmentPercentage Float                      @default(0)
+  instructorApprovalRequired  Boolean                    @default(false)
+  certificateIssuance         CertificateIssuance        @default(automatic)
+  certificateExpiryDays       Int?
+  createdAt                   DateTime                   @default(now()) @db.Timestamptz(3)
+  updatedAt                   DateTime                   @updatedAt @db.Timestamptz(3)
+  tenant                      Organization?              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  owner                       User                       @relation("CourseOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  creator                     User                       @relation("CourseCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  sections                    CourseSection[]
+  lessons                     Lesson[]
+  enrollments                 Enrollment[]
+  progressRecords             LessonProgress[]
+  assessments                 Assessment[]
+  questions                   AssessmentQuestion[]
+  attempts                    AssessmentAttempt[]
+  answers                     AssessmentAnswer[]
+  completions                 CourseCompletion[]
+  certificates                Certificate[]
+  mediaAssets                 MediaAsset[]
+  uploadIntents               MediaUploadIntent[]
+  cartItems                   CartItem[]
+  couponCourses               CouponCourse[]
+  orderItems                  OrderItem[]
+  requiredSections            CourseRequiredSection[]
+  requiredAssessments         CourseRequiredAssessment[]
+
+  @@unique([tenantId, slug])
+  @@index([tenantId, status, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([tenantId, ownerId, updatedAt(sort: Desc), id(sort: Desc)])
+  @@map("courses")
+}
+
+model CourseSection {
+  id                       String                  @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  courseId                 String                  @db.VarChar(24)
+  title                    String                  @db.VarChar(160)
+  description              String                  @default("") @db.VarChar(1000)
+  position                 Int
+  status                   LessonStatus            @default(draft)
+  requiredForCompletion    Boolean                 @default(false)
+  createdAt                DateTime                @default(now()) @db.Timestamptz(3)
+  updatedAt                DateTime                @updatedAt @db.Timestamptz(3)
+  course                   Course                  @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  lessons                  Lesson[]
+  assessments              Assessment[]
+  courseCompletionPolicies CourseRequiredSection[]
+
+  @@unique([courseId, position])
+  @@index([courseId, position])
+  @@map("course_sections")
+}
+
+model Lesson {
+  id                       String              @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  tenantId                 String              @db.VarChar(24)
+  courseId                 String              @db.VarChar(24)
+  sectionId                String?             @db.VarChar(24)
+  title                    String              @db.VarChar(160)
+  description              String              @default("") @db.VarChar(1000)
+  contentType              LessonContentType
+  contentData              Json?               @db.JsonB
+  content                  String?             @db.VarChar(100000)
+  externalUrl              String?             @db.VarChar(2048)
+  resourceLinks            Json                @default("[]") @db.JsonB
+  estimatedDurationMinutes Int                 @default(0)
+  position                 Int
+  status                   LessonStatus        @default(draft)
+  createdAt                DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt                DateTime            @updatedAt @db.Timestamptz(3)
+  tenant                   Organization        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  course                   Course              @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  section                  CourseSection?      @relation(fields: [sectionId], references: [id], onDelete: SetNull)
+  progress                 LessonProgress[]
+  mediaAssets              MediaAsset[]
+  uploadIntents            MediaUploadIntent[]
+  assessments              Assessment[]
+
+  @@unique([courseId, position])
+  @@index([tenantId, courseId, status, position])
+  @@map("lessons")
+}
+
+model Enrollment {
+  id               String            @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  tenantId         String            @db.VarChar(24)
+  courseId         String            @db.VarChar(24)
+  studentId        String            @db.VarChar(24)
+  status           EnrollmentStatus  @default(active)
+  startedAt        DateTime          @default(now()) @db.Timestamptz(3)
+  completedAt      DateTime?         @db.Timestamptz(3)
+  completedLessons Int               @default(0)
+  totalLessons     Int               @default(0)
+  progressPercent  Float             @default(0)
+  progressVersion  Int               @default(0)
+  createdAt        DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime          @updatedAt @db.Timestamptz(3)
+  tenant           Organization      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  course           Course            @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  student          User              @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  progress         LessonProgress[]
+  completion       CourseCompletion?
+  certificate      Certificate?
+
+  @@unique([tenantId, courseId, studentId])
+  @@index([studentId, status, updatedAt(sort: Desc), id(sort: Desc)])
+  @@index([tenantId, courseId, status])
+  @@map("enrollments")
+}
+
+model LessonProgress {
+  id                  String       @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  tenantId            String       @db.VarChar(24)
+  courseId            String       @db.VarChar(24)
+  enrollmentId        String       @db.VarChar(24)
+  lessonId            String       @db.VarChar(24)
+  studentId           String       @db.VarChar(24)
+  isComplete          Boolean      @default(false)
+  completedAt         DateTime?    @db.Timestamptz(3)
+  lastAccessedAt      DateTime     @default(now()) @db.Timestamptz(3)
+  watchedSeconds      Float        @default(0)
+  lastPositionSeconds Float        @default(0)
+  lastHeartbeatAt     DateTime?    @db.Timestamptz(3)
+  createdAt           DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime     @updatedAt @db.Timestamptz(3)
+  tenant              Organization @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  course              Course       @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  enrollment          Enrollment   @relation(fields: [enrollmentId], references: [id], onDelete: Restrict)
+  lesson              Lesson       @relation(fields: [lessonId], references: [id], onDelete: Restrict)
+  student             User         @relation(fields: [studentId], references: [id], onDelete: Restrict)
+
+  @@unique([enrollmentId, lessonId])
+  @@index([tenantId, courseId, studentId])
+  @@map("lessonprogresses")
+}
+
+model MediaAsset {
+  id                  String            @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  provider            String            @db.VarChar(40)
+  providerAssetId     String            @unique @db.VarChar(255)
+  publicId            String            @unique @db.VarChar(255)
+  tenantId            String            @db.VarChar(24)
+  courseId            String            @db.VarChar(24)
+  lessonId            String            @db.VarChar(24)
+  uploaderId          String            @db.VarChar(24)
+  intentId            String            @unique @db.VarChar(24)
+  purpose             MediaPurpose
+  resourceType        MediaResourceType
+  deliveryType        String            @db.VarChar(40)
+  format              String            @db.VarChar(40)
+  mimeType            String            @db.VarChar(160)
+  sizeBytes           BigInt
+  durationSeconds     Float?
+  width               Int?
+  height              Int?
+  version             Int
+  state               MediaState        @default(ready)
+  verifiedAt          DateTime          @db.Timestamptz(3)
+  deletionRequestedAt DateTime?         @db.Timestamptz(3)
+  deletedAt           DateTime?         @db.Timestamptz(3)
+  createdAt           DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime          @updatedAt @db.Timestamptz(3)
+  tenant              Organization      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  course              Course            @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  lesson              Lesson            @relation(fields: [lessonId], references: [id], onDelete: Restrict)
+  uploader            User              @relation(fields: [uploaderId], references: [id], onDelete: Restrict)
+  intent              MediaUploadIntent @relation(fields: [intentId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, courseId, lessonId, state])
+  @@map("mediaassets")
+}
+
+model MediaUploadIntent {
+  id                String            @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  tenantId          String            @db.VarChar(24)
+  courseId          String            @db.VarChar(24)
+  lessonId          String            @db.VarChar(24)
+  uploaderId        String            @db.VarChar(24)
+  purpose           MediaPurpose
+  resourceType      MediaResourceType
+  deliveryType      String            @db.VarChar(40)
+  fileName          String            @db.VarChar(255)
+  expectedMimeType  String            @db.VarChar(160)
+  expectedExtension String            @db.VarChar(20)
+  expectedSizeBytes BigInt
+  maxSizeBytes      BigInt
+  publicId          String            @unique @db.VarChar(255)
+  state             UploadIntentState @default(pending)
+  expiresAt         DateTime          @db.Timestamptz(3)
+  finalizedAt       DateTime?         @db.Timestamptz(3)
+  providerAssetId   String?           @db.VarChar(255)
+  createdAt         DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime          @updatedAt @db.Timestamptz(3)
+  tenant            Organization      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  course            Course            @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  lesson            Lesson            @relation(fields: [lessonId], references: [id], onDelete: Restrict)
+  uploader          User              @relation(fields: [uploaderId], references: [id], onDelete: Restrict)
+  asset             MediaAsset?
+
+  @@index([uploaderId, state, expiresAt])
+  @@index([expiresAt])
+  @@map("mediauploadintents")
+}
+
+model Assessment {
+  id                       String                     @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  tenantId                 String                     @db.VarChar(24)
+  courseId                 String                     @db.VarChar(24)
+  createdBy                String                     @db.VarChar(24)
+  title                    String                     @db.VarChar(160)
+  description              String                     @default("") @db.VarChar(4000)
+  instructions             String                     @default("") @db.VarChar(10000)
+  type                     AssessmentType
+  status                   AssessmentStatus           @default(draft)
+  sectionId                String?                    @db.VarChar(24)
+  lessonId                 String?                    @db.VarChar(24)
+  totalMarks               Float                      @default(0)
+  passingPercentage        Float                      @default(0)
+  durationMinutes          Int?
+  attemptLimit             Int                        @default(1)
+  availableFrom            DateTime?                  @db.Timestamptz(3)
+  availableUntil           DateTime?                  @db.Timestamptz(3)
+  randomizeQuestions       Boolean                    @default(false)
+  allowAnswerReview        Boolean                    @default(false)
+  resultVisibility         AssessmentResultVisibility @default(after_grading)
+  requiredForCompletion    Boolean                    @default(false)
+  publishedAt              DateTime?                  @db.Timestamptz(3)
+  mutationVersion          Int                        @default(0)
+  createdAt                DateTime                   @default(now()) @db.Timestamptz(3)
+  updatedAt                DateTime                   @updatedAt @db.Timestamptz(3)
+  tenant                   Organization               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  course                   Course                     @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  creator                  User                       @relation(fields: [createdBy], references: [id], onDelete: Restrict)
+  section                  CourseSection?             @relation(fields: [sectionId], references: [id], onDelete: SetNull)
+  lesson                   Lesson?                    @relation(fields: [lessonId], references: [id], onDelete: SetNull)
+  questions                AssessmentQuestion[]
+  attempts                 AssessmentAttempt[]
+  answers                  AssessmentAnswer[]
+  courseCompletionPolicies CourseRequiredAssessment[]
+
+  @@index([tenantId, courseId, status, availableFrom, availableUntil])
+  @@index([courseId, status, createdAt(sort: Desc)])
+  @@map("assessments")
+}
+
+model AssessmentQuestion {
+  id             String                      @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  tenantId       String                      @db.VarChar(24)
+  courseId       String                      @db.VarChar(24)
+  assessmentId   String                      @db.VarChar(24)
+  type           QuestionType
+  text           String                      @db.VarChar(10000)
+  explanation    String                      @default("") @db.VarChar(4000)
+  marks          Float
+  position       Int
+  required       Boolean                     @default(true)
+  correctAnswers String[]                    @default([])
+  autoGrade      Boolean                     @default(false)
+  caseSensitive  Boolean                     @default(false)
+  createdAt      DateTime                    @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime                    @updatedAt @db.Timestamptz(3)
+  tenant         Organization                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  course         Course                      @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  assessment     Assessment                  @relation(fields: [assessmentId], references: [id], onDelete: Restrict)
+  options        AssessmentQuestionOption[]
+  answers        AssessmentAnswer[]
+  attemptOrders  AssessmentAttemptQuestion[]
+
+  @@unique([assessmentId, position])
+  @@index([tenantId, courseId, assessmentId])
+  @@map("assessment_questions")
+}
+
+model AssessmentQuestionOption {
+  id         String             @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  questionId String             @db.VarChar(24)
+  optionKey  String             @db.VarChar(80)
+  text       String             @db.VarChar(500)
+  question   AssessmentQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([questionId, optionKey])
+  @@map("assessment_question_options")
+}
+
+model AssessmentAttempt {
+  id            String                      @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  tenantId      String                      @db.VarChar(24)
+  courseId      String                      @db.VarChar(24)
+  assessmentId  String                      @db.VarChar(24)
+  studentId     String                      @db.VarChar(24)
+  attemptNumber Int
+  state         AttemptState                @default(IN_PROGRESS)
+  startedAt     DateTime                    @db.Timestamptz(3)
+  expiresAt     DateTime?                   @db.Timestamptz(3)
+  submittedAt   DateTime?                   @db.Timestamptz(3)
+  autoScore     Float                       @default(0)
+  marksAwarded  Float?
+  percentage    Float?
+  passed        Boolean?
+  gradingStatus GradingStatus               @default(not_started)
+  feedback      String                      @default("") @db.VarChar(5000)
+  gradedBy      String?                     @db.VarChar(24)
+  gradedAt      DateTime?                   @db.Timestamptz(3)
+  activeKey     String?                     @db.VarChar(64)
+  version       Int                         @default(0)
+  createdAt     DateTime                    @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime                    @updatedAt @db.Timestamptz(3)
+  tenant        Organization                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  course        Course                      @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  assessment    Assessment                  @relation(fields: [assessmentId], references: [id], onDelete: Restrict)
+  student       User                        @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  grader        User?                       @relation("AttemptGrader", fields: [gradedBy], references: [id], onDelete: SetNull)
+  questionOrder AssessmentAttemptQuestion[]
+  answers       AssessmentAnswer[]
+
+  @@unique([assessmentId, studentId, attemptNumber])
+  @@unique([activeKey])
+  @@index([tenantId, courseId, assessmentId, studentId, createdAt(sort: Desc)])
+  @@index([tenantId, assessmentId, state, submittedAt(sort: Desc)])
+  @@map("assessment_attempts")
+}
+
+model AssessmentAttemptQuestion {
+  attemptId  String             @db.VarChar(24)
+  questionId String             @db.VarChar(24)
+  position   Int
+  attempt    AssessmentAttempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question   AssessmentQuestion @relation(fields: [questionId], references: [id], onDelete: Restrict)
+
+  @@id([attemptId, position])
+  @@unique([attemptId, questionId])
+  @@map("assessment_attempt_questions")
+}
+
+model AssessmentAnswer {
+  id              String             @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  tenantId        String             @db.VarChar(24)
+  courseId        String             @db.VarChar(24)
+  assessmentId    String             @db.VarChar(24)
+  attemptId       String             @db.VarChar(24)
+  studentId       String             @db.VarChar(24)
+  questionId      String             @db.VarChar(24)
+  answer          Json?              @db.JsonB
+  markedForReview Boolean            @default(false)
+  marksAwarded    Float?
+  feedback        String             @default("") @db.VarChar(2000)
+  gradedBy        String?            @db.VarChar(24)
+  gradedAt        DateTime?          @db.Timestamptz(3)
+  version         Int                @default(0)
+  createdAt       DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime           @updatedAt @db.Timestamptz(3)
+  tenant          Organization       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  course          Course             @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  assessment      Assessment         @relation(fields: [assessmentId], references: [id], onDelete: Restrict)
+  attempt         AssessmentAttempt  @relation(fields: [attemptId], references: [id], onDelete: Restrict)
+  student         User               @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  question        AssessmentQuestion @relation(fields: [questionId], references: [id], onDelete: Restrict)
+  grader          User?              @relation("AnswerGrader", fields: [gradedBy], references: [id], onDelete: SetNull)
+
+  @@unique([attemptId, questionId])
+  @@index([tenantId, courseId, assessmentId, studentId, attemptId])
+  @@map("assessment_answers")
+}
+
+model CourseCompletion {
+  id              String           @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  tenantId        String           @db.VarChar(24)
+  courseId        String           @db.VarChar(24)
+  enrollmentId    String           @unique @db.VarChar(24)
+  studentId       String           @db.VarChar(24)
+  status          CompletionStatus
+  eligibleAt      DateTime         @db.Timestamptz(3)
+  completedAt     DateTime?        @db.Timestamptz(3)
+  approvedBy      String?          @db.VarChar(24)
+  policySnapshot  Json             @db.JsonB
+  detailsSnapshot Json             @db.JsonB
+  createdAt       DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime         @updatedAt @db.Timestamptz(3)
+  tenant          Organization     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  course          Course           @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  enrollment      Enrollment       @relation(fields: [enrollmentId], references: [id], onDelete: Restrict)
+  student         User             @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  approver        User?            @relation("CompletionApprover", fields: [approvedBy], references: [id], onDelete: SetNull)
+  certificate     Certificate?
+
+  @@index([tenantId, courseId, status, eligibleAt(sort: Desc)])
+  @@index([studentId, completedAt(sort: Desc)])
+  @@map("course_completions")
+}
+
+model CourseRequiredSection {
+  courseId  String        @db.VarChar(24)
+  sectionId String        @db.VarChar(24)
+  course    Course        @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  section   CourseSection @relation(fields: [sectionId], references: [id], onDelete: Restrict)
+
+  @@id([courseId, sectionId])
+  @@map("course_required_sections")
+}
+
+model CourseRequiredAssessment {
+  courseId     String     @db.VarChar(24)
+  assessmentId String     @db.VarChar(24)
+  course       Course     @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  assessment   Assessment @relation(fields: [assessmentId], references: [id], onDelete: Restrict)
+
+  @@id([courseId, assessmentId])
+  @@map("course_required_assessments")
+}
+
+model Certificate {
+  id                   String            @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  certificateId        String            @unique @db.VarChar(120)
+  tenantId             String            @db.VarChar(24)
+  courseId             String            @db.VarChar(24)
+  enrollmentId         String            @unique @db.VarChar(24)
+  completionId         String            @unique @db.VarChar(24)
+  studentId            String            @db.VarChar(24)
+  verificationCodeHash String            @unique @db.VarChar(64)
+  verificationCode     String            @db.VarChar(255)
+  status               CertificateStatus @default(ISSUED)
+  issuedAt             DateTime          @db.Timestamptz(3)
+  completedAt          DateTime          @db.Timestamptz(3)
+  expiresAt            DateTime?         @db.Timestamptz(3)
+  revokedAt            DateTime?         @db.Timestamptz(3)
+  revokedBy            String?           @db.VarChar(24)
+  revocationReason     String            @default("") @db.VarChar(1000)
+  snapshot             Json              @db.JsonB
+  createdAt            DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime          @updatedAt @db.Timestamptz(3)
+  tenant               Organization      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  course               Course            @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  enrollment           Enrollment        @relation(fields: [enrollmentId], references: [id], onDelete: Restrict)
+  completion           CourseCompletion  @relation(fields: [completionId], references: [id], onDelete: Restrict)
+  student              User              @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  revoker              User?             @relation("CertificateRevoker", fields: [revokedBy], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, courseId, issuedAt(sort: Desc)])
+  @@index([studentId, issuedAt(sort: Desc)])
+  @@index([tenantId, status, issuedAt(sort: Desc)])
+  @@map("certificates")
+}
+
+model CartItem {
+  id        String   @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  userId    String   @db.VarChar(24)
+  courseId  String   @db.VarChar(24)
+  addedAt   DateTime @default(now()) @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  course    Course   @relation(fields: [courseId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, courseId])
+  @@index([userId, addedAt(sort: Desc)])
+  @@map("cart_items")
+}
+
+model Coupon {
+  id              String             @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  code            String             @unique @db.VarChar(80)
+  tenantId        String?            @db.VarChar(24)
+  discountType    DiscountType
+  discountValue   BigInt
+  currency        String             @default("INR") @db.VarChar(3)
+  startsAt        DateTime           @db.Timestamptz(3)
+  endsAt          DateTime           @db.Timestamptz(3)
+  maxRedemptions  Int?
+  redemptionCount Int                @default(0)
+  perUserLimit    Int                @default(1)
+  active          Boolean            @default(true)
+  createdBy       String             @db.VarChar(24)
+  createdAt       DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime           @updatedAt @db.Timestamptz(3)
+  tenant          Organization?      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  creator         User               @relation(fields: [createdBy], references: [id], onDelete: Restrict)
+  eligibleCourses CouponCourse[]
+  redemptions     CouponRedemption[]
+  orders          Order[]
+
+  @@index([tenantId, active, startsAt, endsAt])
+  @@map("coupons")
+}
+
+model CouponCourse {
+  couponId String @db.VarChar(24)
+  courseId String @db.VarChar(24)
+  coupon   Coupon @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  course   Course @relation(fields: [courseId], references: [id], onDelete: Restrict)
+
+  @@id([couponId, courseId])
+  @@map("coupon_courses")
+}
+
+model CouponRedemption {
+  id         String   @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  couponId   String   @db.VarChar(24)
+  userId     String   @db.VarChar(24)
+  orderId    String   @unique @db.VarChar(24)
+  redeemedAt DateTime @default(now()) @db.Timestamptz(3)
+  coupon     Coupon   @relation(fields: [couponId], references: [id], onDelete: Restrict)
+  user       User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  order      Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@index([couponId, userId])
+  @@map("coupon_redemptions")
+}
+
+model Order {
+  id                  String            @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  orderNumber         String            @unique @db.VarChar(40)
+  idempotencyKey      String            @db.VarChar(200)
+  userId              String            @db.VarChar(24)
+  currency            String            @db.VarChar(3)
+  subtotalPaise       BigInt
+  couponDiscountPaise BigInt
+  totalPaise          BigInt
+  couponId            String?           @db.VarChar(24)
+  couponCode          String?           @db.VarChar(80)
+  paymentId           String?           @unique @db.VarChar(24)
+  status              OrderStatus       @default(CREATED)
+  paidAt              DateTime?         @db.Timestamptz(3)
+  cancelledAt         DateTime?         @db.Timestamptz(3)
+  createdAt           DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime          @updatedAt @db.Timestamptz(3)
+  user                User              @relation(fields: [userId], references: [id], onDelete: Restrict)
+  coupon              Coupon?           @relation(fields: [couponId], references: [id], onDelete: Restrict)
+  items               OrderItem[]
+  payment             Payment?          @relation("OrderCurrentPayment", fields: [paymentId], references: [id], onDelete: SetNull)
+  payments            Payment[]         @relation("OrderPayments")
+  redemptions         CouponRedemption?
+  refunds             Refund[]          @relation("RefundOrder")
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([status, createdAt(sort: Desc)])
+  @@map("orders")
+}
+
+model OrderItem {
+  id                 String       @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  orderId            String       @db.VarChar(24)
+  courseId           String       @db.VarChar(24)
+  tenantId           String       @db.VarChar(24)
+  instructorId       String       @db.VarChar(24)
+  titleSnapshot      String       @db.VarChar(160)
+  slugSnapshot       String       @db.VarChar(120)
+  unitPricePaise     BigInt
+  discountPaise      BigInt
+  platformFeePaise   BigInt
+  instructorNetPaise BigInt
+  refundWindowDays   Int
+  order              Order        @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  course             Course       @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  tenant             Organization @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  instructor         User         @relation(fields: [instructorId], references: [id], onDelete: Restrict)
+
+  @@index([courseId, orderId])
+  @@map("order_items")
+}
+
+model Payment {
+  id                     String          @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  orderId                String          @db.VarChar(24)
+  userId                 String          @db.VarChar(24)
+  provider               PaymentProvider
+  providerOrderId        String?         @unique @db.VarChar(255)
+  providerPaymentId      String?         @unique @db.VarChar(255)
+  providerOrderLockUntil DateTime?       @db.Timestamptz(3)
+  amountPaise            BigInt
+  currency               String          @db.VarChar(3)
+  status                 PaymentStatus   @default(PENDING)
+  capturedAt             DateTime?       @db.Timestamptz(3)
+  refundedPaise          BigInt          @default(0)
+  lastProviderEventAt    DateTime?       @db.Timestamptz(3)
+  createdAt              DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt              DateTime        @updatedAt @db.Timestamptz(3)
+  order                  Order           @relation("OrderPayments", fields: [orderId], references: [id], onDelete: Restrict)
+  currentForOrder        Order?          @relation("OrderCurrentPayment")
+  user                   User            @relation(fields: [userId], references: [id], onDelete: Restrict)
+  refunds                Refund[]
+
+  @@index([orderId, createdAt(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("payments")
+}
+
+model Refund {
+  id               String       @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  orderId          String       @db.VarChar(24)
+  paymentId        String       @db.VarChar(24)
+  userId           String       @db.VarChar(24)
+  amountPaise      BigInt
+  reason           String       @db.VarChar(1000)
+  status           RefundStatus @default(REQUESTED)
+  providerRefundId String?      @unique @db.VarChar(255)
+  reviewedBy       String?      @db.VarChar(24)
+  reviewedAt       DateTime?    @db.Timestamptz(3)
+  failureCode      String       @default("") @db.VarChar(100)
+  requestedAt      DateTime     @default(now()) @db.Timestamptz(3)
+  settledAt        DateTime?    @db.Timestamptz(3)
+  createdAt        DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime     @updatedAt @db.Timestamptz(3)
+  order            Order        @relation("RefundOrder", fields: [orderId], references: [id], onDelete: Restrict)
+  payment          Payment      @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  user             User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  reviewer         User?        @relation("RefundReviewer", fields: [reviewedBy], references: [id], onDelete: SetNull)
+
+  @@index([orderId, createdAt(sort: Desc)])
+  @@index([status, createdAt(sort: Desc)])
+  @@map("refunds")
+}
+
+model WebhookEvent {
+  id                  String                  @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  provider            PaymentProvider
+  eventId             String                  @db.VarChar(100)
+  eventType           String                  @db.VarChar(100)
+  receivedAt          DateTime                @default(now()) @db.Timestamptz(3)
+  processedAt         DateTime?               @db.Timestamptz(3)
+  processingResult    WebhookProcessingResult @default(received)
+  processingLockUntil DateTime?               @db.Timestamptz(3)
+  payloadHash         String                  @db.VarChar(64)
+
+  @@unique([provider, eventId])
+  @@index([receivedAt(sort: Desc)])
+  @@map("payment_webhook_events")
+}
+
+model SocialProfile {
+  id                 String           @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  userId             String           @unique @db.VarChar(24)
+  headline           String           @default("") @db.VarChar(160)
+  bio                String           @default("") @db.VarChar(4000)
+  location           String?          @db.VarChar(120)
+  locationVisibility SocialVisibility @default(private)
+  visibility         SocialVisibility @default(public)
+  skills             String[]         @default([])
+  education          String[]         @default([])
+  experience         String[]         @default([])
+  links              Json             @default("[]") @db.JsonB
+  career             Json             @default("{}") @db.JsonB
+  createdAt          DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime         @updatedAt @db.Timestamptz(3)
+  user               User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@map("socialprofiles")
+}
+
+model SocialRelation {
+  id         String         @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  fromUserId String         @db.VarChar(24)
+  toUserId   String         @db.VarChar(24)
+  kind       RelationKind
+  status     RelationStatus @default(accepted)
+  createdAt  DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime       @updatedAt @db.Timestamptz(3)
+  fromUser   User           @relation("RelationFrom", fields: [fromUserId], references: [id], onDelete: Restrict)
+  toUser     User           @relation("RelationTo", fields: [toUserId], references: [id], onDelete: Restrict)
+
+  @@unique([fromUserId, toUserId, kind])
+  @@index([toUserId, kind, status, createdAt(sort: Desc)])
+  @@index([fromUserId, kind, status, createdAt(sort: Desc)])
+  @@map("socialrelations")
+}
+
+model SocialPost {
+  id                   String          @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  authorId             String          @db.VarChar(24)
+  body                 String          @db.VarChar(5000)
+  visibility           PostVisibility  @default(public)
+  organizationId       String?         @db.VarChar(24)
+  communityId          String?         @db.VarChar(24)
+  attachmentReferences String[]        @default([])
+  editedAt             DateTime?       @db.Timestamptz(3)
+  removedAt            DateTime?       @db.Timestamptz(3)
+  pinned               Boolean         @default(false)
+  createdAt            DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime        @updatedAt @db.Timestamptz(3)
+  author               User            @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  organization         Organization?   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  community            Community?      @relation(fields: [communityId], references: [id], onDelete: Restrict)
+  comments             SocialComment[]
+
+  @@index([visibility, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([authorId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([communityId, createdAt(sort: Desc), id(sort: Desc)])
+  @@map("socialposts")
+}
+
+model SocialComment {
+  id        String          @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  postId    String          @db.VarChar(24)
+  authorId  String          @db.VarChar(24)
+  parentId  String?         @db.VarChar(24)
+  body      String          @db.VarChar(2000)
+  editedAt  DateTime?       @db.Timestamptz(3)
+  removedAt DateTime?       @db.Timestamptz(3)
+  createdAt DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime        @updatedAt @db.Timestamptz(3)
+  post      SocialPost      @relation(fields: [postId], references: [id], onDelete: Restrict)
+  author    User            @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  parent    SocialComment?  @relation("CommentReplies", fields: [parentId], references: [id], onDelete: SetNull)
+  replies   SocialComment[] @relation("CommentReplies")
+
+  @@index([postId, createdAt, id])
+  @@map("socialcomments")
+}
+
+model Community {
+  id                String                @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  ownerId           String                @db.VarChar(24)
+  organizationId    String?               @db.VarChar(24)
+  name              String                @db.VarChar(100)
+  description       String                @default("") @db.VarChar(2000)
+  privacy           CommunityPrivacy
+  rules             String                @default("") @db.VarChar(4000)
+  membershipVersion Int                   @default(0)
+  createdAt         DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime              @updatedAt @db.Timestamptz(3)
+  owner             User                  @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  organization      Organization?         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  memberships       CommunityMembership[]
+  posts             SocialPost[]
+
+  @@index([privacy, createdAt(sort: Desc)])
+  @@map("communities")
+}
+
+model CommunityMembership {
+  id          String                    @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  communityId String                    @db.VarChar(24)
+  userId      String                    @db.VarChar(24)
+  role        CommunityRole
+  status      CommunityMembershipStatus @default(active)
+  createdAt   DateTime                  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime                  @updatedAt @db.Timestamptz(3)
+  community   Community                 @relation(fields: [communityId], references: [id], onDelete: Restrict)
+  user        User                      @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([communityId, userId])
+  @@index([userId, status])
+  @@map("communitymemberships")
+}
+
+model Conversation {
+  id            String               @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  creatorId     String               @db.VarChar(24)
+  title         String?              @db.VarChar(100)
+  group         Boolean              @default(false)
+  lastMessageAt DateTime?            @db.Timestamptz(3)
+  createdAt     DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime             @updatedAt @db.Timestamptz(3)
+  creator       User                 @relation(fields: [creatorId], references: [id], onDelete: Restrict)
+  members       ConversationMember[]
+  messages      SocialMessage[]
+
+  @@map("conversations")
+}
+
+model ConversationMember {
+  id             String           @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  conversationId String           @db.VarChar(24)
+  userId         String           @db.VarChar(24)
+  role           ConversationRole @default(MEMBER)
+  lastReadAt     DateTime?        @db.Timestamptz(3)
+  muted          Boolean          @default(false)
+  archived       Boolean          @default(false)
+  createdAt      DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime         @updatedAt @db.Timestamptz(3)
+  conversation   Conversation     @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  user           User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([conversationId, userId])
+  @@index([userId, archived, updatedAt(sort: Desc)])
+  @@map("conversationmembers")
+}
+
+model SocialMessage {
+  id             String          @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  conversationId String          @db.VarChar(24)
+  senderId       String          @db.VarChar(24)
+  body           String          @db.VarChar(5000)
+  replyToId      String?         @db.VarChar(24)
+  editedAt       DateTime?       @db.Timestamptz(3)
+  deletedAt      DateTime?       @db.Timestamptz(3)
+  createdAt      DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime        @updatedAt @db.Timestamptz(3)
+  conversation   Conversation    @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  sender         User            @relation(fields: [senderId], references: [id], onDelete: Restrict)
+  replyTo        SocialMessage?  @relation("MessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies        SocialMessage[] @relation("MessageReplies")
+
+  @@index([conversationId, createdAt(sort: Desc), id(sort: Desc)])
+  @@map("socialmessages")
+}
+
+model SocialNotification {
+  id         String    @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  userId     String    @db.VarChar(24)
+  actorId    String?   @db.VarChar(24)
+  kind       String    @db.VarChar(80)
+  resourceId String?   @db.VarChar(24)
+  dedupeKey  String    @db.VarChar(255)
+  readAt     DateTime? @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime  @updatedAt @db.Timestamptz(3)
+  recipient  User      @relation("NotificationRecipient", fields: [userId], references: [id], onDelete: Restrict)
+  actor      User?     @relation("NotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, readAt, createdAt(sort: Desc)])
+  @@map("socialnotifications")
+}
+
+model SocialNotificationPreference {
+  id          String   @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  userId      String   @unique @db.VarChar(24)
+  follows     Boolean  @default(true)
+  connections Boolean  @default(true)
+  mentions    Boolean  @default(true)
+  comments    Boolean  @default(true)
+  messages    Boolean  @default(true)
+  communities Boolean  @default(true)
+  jobs        Boolean  @default(true)
+  qa          Boolean  @default(true)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+  user        User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@map("socialnotificationpreferences")
+}
+
+model SocialReport {
+  id         String           @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  reporterId String           @db.VarChar(24)
+  targetType ReportTargetType
+  targetId   String           @db.VarChar(24)
+  reason     String           @db.VarChar(1000)
+  status     ReportStatus     @default(open)
+  resolution String?          @db.VarChar(1000)
+  createdAt  DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime         @updatedAt @db.Timestamptz(3)
+  reporter   User             @relation(fields: [reporterId], references: [id], onDelete: Restrict)
+
+  @@unique([reporterId, targetType, targetId])
+  @@index([status, createdAt])
+  @@map("socialreports")
+}
+
+model JobCompanyProfile {
+  id                 String       @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  organizationId     String       @unique @db.VarChar(24)
+  displayName        String       @db.VarChar(120)
+  description        String       @default("") @db.VarChar(5000)
+  website            String?      @db.VarChar(500)
+  industry           String       @default("") @db.VarChar(100)
+  sizeRange          JobSizeRange @default(undisclosed)
+  headquarters       String       @default("") @db.VarChar(160)
+  operatingLocations String[]     @default([])
+  companyType        String       @default("") @db.VarChar(80)
+  logoReference      String?      @db.VarChar(200)
+  public             Boolean      @default(true)
+  createdAt          DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime     @updatedAt @db.Timestamptz(3)
+  organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@index([displayName])
+  @@map("jobcompanyprofiles")
+}
+
+model JobListing {
+  id                      String                   @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  organizationId          String                   @db.VarChar(24)
+  createdBy               String                   @db.VarChar(24)
+  updatedBy               String                   @db.VarChar(24)
+  title                   String                   @db.VarChar(160)
+  description             String                   @db.VarChar(12000)
+  responsibilities        String[]                 @default([])
+  qualifications          String[]                 @default([])
+  preferredQualifications String[]                 @default([])
+  skills                  String[]                 @default([])
+  employmentType          JobEmploymentType
+  opportunityType         OpportunityType
+  experienceMinimum       Int                      @default(0)
+  experienceMaximum       Int                      @default(0)
+  educationRequirements   String[]                 @default([])
+  location                String                   @default("") @db.VarChar(160)
+  locationNormalized      String                   @default("") @db.VarChar(160)
+  locations               String[]                 @default([])
+  workMode                WorkMode
+  openings                Int                      @default(1)
+  compensation            Json?                    @db.JsonB
+  benefits                String[]                 @default([])
+  applicationDeadline     DateTime?                @db.Timestamptz(3)
+  startDate               DateTime?                @db.Timestamptz(3)
+  applicationInstructions String                   @default("") @db.VarChar(3000)
+  status                  JobStatus                @default(DRAFT)
+  moderationReason        String?                  @db.VarChar(1000)
+  publishedAt             DateTime?                @db.Timestamptz(3)
+  mutationVersion         Int                      @default(0)
+  createdAt               DateTime                 @default(now()) @db.Timestamptz(3)
+  updatedAt               DateTime                 @updatedAt @db.Timestamptz(3)
+  organization            Organization             @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  creator                 User                     @relation("ListingCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  updater                 User                     @relation("ListingUpdater", fields: [updatedBy], references: [id], onDelete: Restrict)
+  applicationQuestions    JobApplicationQuestion[]
+  applications            JobApplication[]
+  savedBy                 SavedJob[]
+
+  @@index([status, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([organizationId, status, updatedAt(sort: Desc), id(sort: Desc)])
+  @@index([status, opportunityType, workMode, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([status, locationNormalized, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([status, applicationDeadline, id])
+  @@map("joblistings")
+}
+
+model JobApplicationQuestion {
+  id          String                 @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  listingId   String                 @db.VarChar(24)
+  questionKey String                 @db.VarChar(40)
+  prompt      String                 @db.VarChar(500)
+  position    Int
+  required    Boolean                @default(true)
+  type        String                 @default("text") @db.VarChar(16)
+  listing     JobListing             @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  answers     JobApplicationAnswer[]
+
+  @@unique([listingId, questionKey])
+  @@unique([listingId, position])
+  @@map("job_application_questions")
+}
+
+model JobApplication {
+  id              String                 @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  listingId       String                 @db.VarChar(24)
+  organizationId  String                 @db.VarChar(24)
+  candidateId     String                 @db.VarChar(24)
+  coverLetter     String                 @default("") @db.VarChar(5000)
+  resumeReference String?                @db.VarChar(200)
+  status          JobApplicationStatus   @default(SUBMITTED)
+  version         Int                    @default(0)
+  submittedAt     DateTime               @default(now()) @db.Timestamptz(3)
+  withdrawnAt     DateTime?              @db.Timestamptz(3)
+  createdAt       DateTime               @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime               @updatedAt @db.Timestamptz(3)
+  listing         JobListing             @relation(fields: [listingId], references: [id], onDelete: Restrict)
+  organization    Organization           @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  candidate       User                   @relation(fields: [candidateId], references: [id], onDelete: Restrict)
+  answers         JobApplicationAnswer[]
+  events          JobApplicationEvent[]
+  notes           JobApplicationNote[]
+  interviews      JobInterview[]
+
+  @@unique([listingId, candidateId])
+  @@index([candidateId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([organizationId, listingId, status, createdAt(sort: Desc), id(sort: Desc)])
+  @@map("jobapplications")
+}
+
+model JobApplicationAnswer {
+  id            String                 @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  applicationId String                 @db.VarChar(24)
+  questionId    String                 @db.VarChar(24)
+  answer        String                 @default("") @db.VarChar(4000)
+  application   JobApplication         @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  question      JobApplicationQuestion @relation(fields: [questionId], references: [id], onDelete: Restrict)
+
+  @@unique([applicationId, questionId])
+  @@map("job_application_answers")
+}
+
+model JobApplicationEvent {
+  id               String                  @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  applicationId    String                  @db.VarChar(24)
+  organizationId   String                  @db.VarChar(24)
+  actorId          String                  @db.VarChar(24)
+  fromStatus       JobApplicationStatus?
+  toStatus         JobApplicationStatus?
+  kind             JobApplicationEventKind
+  candidateVisible Boolean                 @default(true)
+  note             String?                 @db.VarChar(1000)
+  createdAt        DateTime                @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime                @updatedAt @db.Timestamptz(3)
+  application      JobApplication          @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  organization     Organization            @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  actor            User                    @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([applicationId, createdAt(sort: Desc), id(sort: Desc)])
+  @@map("jobapplicationevents")
+}
+
+model JobApplicationNote {
+  id             String         @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  applicationId  String         @db.VarChar(24)
+  organizationId String         @db.VarChar(24)
+  authorId       String         @db.VarChar(24)
+  body           String         @db.VarChar(4000)
+  createdAt      DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime       @updatedAt @db.Timestamptz(3)
+  application    JobApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  author         User           @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, applicationId, createdAt(sort: Desc), id(sort: Desc)])
+  @@map("jobapplicationnotes")
+}
+
+model SavedJob {
+  id        String     @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  userId    String     @db.VarChar(24)
+  listingId String     @db.VarChar(24)
+  createdAt DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime   @updatedAt @db.Timestamptz(3)
+  user      User       @relation(fields: [userId], references: [id], onDelete: Restrict)
+  listing   JobListing @relation(fields: [listingId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, listingId])
+  @@index([userId, createdAt(sort: Desc), id(sort: Desc)])
+  @@map("savedjobs")
+}
+
+model JobInterview {
+  id                    String                    @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  applicationId         String                    @db.VarChar(24)
+  organizationId        String                    @db.VarChar(24)
+  createdBy             String                    @db.VarChar(24)
+  title                 String                    @db.VarChar(160)
+  type                  InterviewType
+  startsAt              DateTime                  @db.Timestamptz(3)
+  durationMinutes       Int
+  timezone              String                    @db.VarChar(80)
+  location              String?                   @db.VarChar(500)
+  meetingDetails        String?                   @db.VarChar(1000)
+  candidateInstructions String                    @default("") @db.VarChar(2000)
+  status                InterviewStatus           @default(SCHEDULED)
+  internalFeedback      String?                   @db.VarChar(4000)
+  candidateFeedback     String?                   @db.VarChar(2000)
+  createdAt             DateTime                  @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime                  @updatedAt @db.Timestamptz(3)
+  application           JobApplication            @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  organization          Organization              @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  creator               User                      @relation("InterviewCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  interviewers          JobInterviewInterviewer[]
+
+  @@index([organizationId, startsAt, id])
+  @@index([applicationId, startsAt])
+  @@map("jobinterviews")
+}
+
+model JobInterviewInterviewer {
+  interviewId String       @db.VarChar(24)
+  userId      String       @db.VarChar(24)
+  interview   JobInterview @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+  user        User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@id([interviewId, userId])
+  @@map("job_interview_interviewers")
+}

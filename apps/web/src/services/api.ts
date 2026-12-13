@@ -108,9 +108,26 @@ export const api = createApi({
     approveCourseCompletion: build.mutation<Envelope<unknown>, { courseId: string; studentId: string }>({ query: ({ courseId, studentId }) => ({ url: `/instructor/courses/${courseId}/completions/${studentId}/approve`, method: "POST" }), invalidatesTags: (_r, _e, arg) => [{ type: "Completion", id: arg.courseId }, { type: "Certificates", id: arg.courseId }] }),
     issueCourseCertificate: build.mutation<Envelope<unknown>, { courseId: string; studentId: string }>({ query: ({ courseId, studentId }) => ({ url: `/instructor/courses/${courseId}/certificates/issue`, method: "POST", body: { studentId } }), invalidatesTags: (_r, _e, arg) => [{ type: "Certificates", id: arg.courseId }] }),
     revokeCourseCertificate: build.mutation<Envelope<unknown>, { courseId: string; certificateId: string; reason: string }>({ query: ({ courseId, certificateId, reason }) => ({ url: `/instructor/courses/${courseId}/certificates/${encodeURIComponent(certificateId)}/revoke`, method: "POST", body: { reason } }), invalidatesTags: (_r, _e, arg) => [{ type: "Certificates", id: arg.courseId }] }),
-    login: build.mutation<Envelope<{ user: User }>, { email: string; password: string; totpCode?: string }>({
+    login: build.mutation<Envelope<{ user: User }>, { email: string; password: string; totpCode?: string; recoveryCode?: string }>({
       query: (body) => ({ url: "/auth/login", method: "POST", body }), invalidatesTags: ["Session"],
       async onQueryStarted(_arg, { queryFulfilled }) { try { await queryFulfilled; } catch { /* Login errors stay in the mutation result and do not alter session state. */ } },
+    }),
+    register: build.mutation<Envelope<{ message: string }>, { email: string; displayName: string; password: string }>({
+      query: (body) => ({ url: "/auth/register", method: "POST", body }),
+    }),
+    requestAccountRecovery: build.mutation<Envelope<never>, { email: string }>({
+      query: (body) => ({ url: "/auth/recovery", method: "POST", body }),
+    }),
+    logout: build.mutation<void, void>({
+      query: () => ({ url: "/auth/logout", method: "POST" }),
+      invalidatesTags: ["Session", "Organizations", "Enrollments", "Social", "Jobs"],
+      async onQueryStarted(_arg, { dispatch, queryFulfilled }) {
+        try {
+          await queryFulfilled;
+          dispatch(sessionExpired());
+          dispatch(api.util.resetApiState());
+        } catch { /* The authenticated view stays active when logout fails. */ }
+      },
     }),
     myOrganizations: build.query<Envelope<{ organizations: Organization[] }>, void>({ query: () => "/users/me/organizations", providesTags: ["Organizations"] }),
     careerProfile: build.query<Envelope<CareerProfile | null>, void>({ query: () => "/career/profile", providesTags: ["Jobs"] }),
@@ -205,7 +222,7 @@ export const {
   useSocialFeedQuery, useLazySocialFeedQuery, useSocialProfileQuery, useSaveSocialProfileMutation, useCreateSocialPostMutation, useUpdateSocialPostMutation, useDeleteSocialPostMutation, useSocialCommentsQuery, useCreateSocialCommentMutation, useUpdateSocialCommentMutation, useDeleteSocialCommentMutation, useSocialCommunitiesQuery, useCreateSocialCommunityMutation, useJoinSocialCommunityMutation, useSocialCommunityMembersQuery, useSocialCommunityRequestsQuery, useRespondSocialMembershipMutation, useRemoveSocialCommunityMemberMutation, useSocialNotificationsQuery, useMarkSocialNotificationReadMutation, useMarkAllSocialNotificationsReadMutation, useSocialNotificationPreferencesQuery, useSaveSocialNotificationPreferencesMutation, useSocialPeopleQuery, useSocialConnectionRequestsQuery, useSocialConnectionsQuery, useRespondSocialConnectionMutation, useRemoveSocialConnectionMutation, useConversationsQuery, useConversationMessagesQuery, useCreateConversationMutation, useSendSocialMessageMutation, useUpdateSocialMessageMutation, useDeleteSocialMessageMutation, useMarkConversationReadMutation,
   useCareerProfileQuery, useSaveCareerProfileMutation, useJobSearchQuery, useLazyJobSearchQuery, useJobListingQuery, useSavedJobsQuery, useSaveJobMutation, useUnsaveJobMutation, useApplyToJobMutation, useMyApplicationsQuery, useWithdrawApplicationMutation, useApplicationEventsQuery, useCandidateInterviewsQuery,
   useCompanyRecruitmentProfileQuery, useSaveCompanyRecruitmentProfileMutation, useRecruiterListingsQuery, useCreateRecruiterListingMutation, useUpdateRecruiterListingMutation, useDuplicateRecruiterListingMutation, useDeleteRecruiterListingMutation, useRecruiterListingActionMutation, useRecruiterApplicationsQuery, useUpdateRecruiterApplicationMutation, useRecruiterNotesQuery, useAddRecruiterNoteMutation, useCreateJobInterviewMutation, useRecruiterInterviewsQuery, useUpdateRecruiterInterviewMutation, usePendingJobModerationQuery, useModerateJobMutation,
-  useCurrentUserQuery, useLoginMutation, useMyOrganizationsQuery, useDiscoverCoursesQuery, usePublishedCourseQuery, useManagedCoursesQuery, useManagedCourseQuery,
+  useCurrentUserQuery, useLoginMutation, useRegisterMutation, useRequestAccountRecoveryMutation, useLogoutMutation, useMyOrganizationsQuery, useDiscoverCoursesQuery, usePublishedCourseQuery, useManagedCoursesQuery, useManagedCourseQuery,
   useCartQuery, useAddCartItemMutation, useRemoveCartItemMutation, useCouponQuoteMutation, useCreateCheckoutOrderMutation, useVerifyCheckoutMutation, usePurchaseHistoryQuery, useRequestRefundMutation, useInstructorRevenueQuery,
   useCreateCourseMutation, useUpdateCourseMutation, usePublishCourseMutation, useArchiveCourseMutation, useManagedLessonsQuery, useCreateLessonMutation,
   useUpdateLessonMutation, useDeleteLessonMutation, useReorderLessonsMutation, useCreateSectionMutation, useUpdateSectionMutation, useDeleteSectionMutation, useReorderSectionsMutation, useMoveLessonMutation, useEnrollMutation, useMyEnrollmentsQuery, useMyEnrollmentQuery,

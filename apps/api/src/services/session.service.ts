@@ -1,13 +1,8 @@
-import { createHash, createHmac, randomBytes } from "node:crypto";
 import mongoose from "mongoose";
 import { AuthSessionModel } from "../models/auth-session.model.js";
 import type { Types } from "mongoose";
-
-export const SESSION_COOKIE = "learnsphere_session";
-export const PRODUCTION_SESSION_COOKIE = "__Host-learnsphere_session";
-export const sha256 = (value: string): string => createHash("sha256").update(value).digest("hex");
-export const createOpaqueToken = (): string => randomBytes(32).toString("base64url");
-export const deriveCsrfToken = (sessionToken: string, key: Buffer): string => createHmac("sha256", key).update("learnsphere/csrf/v1\0").update(sessionToken).digest("base64url");
+import { createOpaqueToken, deriveCsrfToken, sha256 } from "../security/auth-crypto.js";
+export { SESSION_COOKIE, PRODUCTION_SESSION_COOKIE, sha256, createOpaqueToken, deriveCsrfToken } from "../security/auth-crypto.js";
 
 export async function createSession(userId: Types.ObjectId, idleSeconds: number, absoluteSeconds: number, csrfKey: Buffer, mfaVerified = false) {
   const now = new Date();

@@ -5,16 +5,26 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/main.ts",
+    "db:generate": "prisma generate --schema prisma/schema.prisma",
+    "db:migrate": "prisma migrate dev --schema prisma/schema.prisma",
+    "db:deploy": "prisma migrate deploy --schema prisma/schema.prisma",
+    "db:status": "prisma migrate status --schema prisma/schema.prisma",
+    "db:seed": "prisma db seed --schema prisma/schema.prisma",
+    "db:studio": "prisma studio --schema prisma/schema.prisma",
+    "prebuild": "npm run db:generate",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/main.js",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
     "test": "node --require ../../scripts/node-userinfo-fallback.cjs --import tsx --test test/*.test.ts",
     "test:integration": "node --require ../../scripts/node-userinfo-fallback.cjs --import tsx --test test/integration/*.test.ts",
+    "test:integration:postgres": "node --require ../../scripts/node-userinfo-fallback.cjs --import tsx --test test/integration/prisma-identity.integration.test.ts",
     "openapi:check": "node --require ../../scripts/node-userinfo-fallback.cjs --import tsx src/openapi/validate-cli.ts",
     "openapi:generate": "node --require ../../scripts/node-userinfo-fallback.cjs --import tsx src/openapi/generate-cli.ts"
   },
   "dependencies": {
     "@lms/shared": "*",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
     "argon2": "^0.45.1",
     "cloudinary": "^2.11.0",
     "cors": "^2.8.5",
@@ -22,6 +32,7 @@
     "express": "^5.1.0",
     "helmet": "^8.1.0",
     "mongoose": "^8.19.2",
+    "pg": "^8.23.1",
     "socket.io": "^4.8.4",
     "socket.io-client": "^4.8.4",
     "zod": "^4.1.12"
@@ -30,6 +41,7 @@
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.3",
     "@types/node": "^24.7.2",
+    "prisma": "^7.10.1",
     "tsx": "^4.20.6",
     "typescript": "~5.9.3"
   }
