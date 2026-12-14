@@ -3,11 +3,14 @@ import { Prisma, PrismaClient } from "@prisma/client";
 import type { AppConfig } from "../config/env.js";
 import { createOpaqueToken, deriveCsrfToken, sha256 } from "../security/auth-crypto.js";
 import { createRecoveryCodes, decryptTotpSecret, encryptTotpSecret, generateTotpSecret, validTotpStep } from "../security/mfa-crypto.js";
+import { warnEmailProviderUnconfigured, type EmailProvider } from "./email.service.js";
 import { hashPassword, verifyPassword } from "./password.service.js";
 
 const DUMMY_HASH = hashPassword(randomBytes(32).toString("hex"));
+const PASSWORD_RESET_TTL_MINUTES = 30;
 const IDENTITY_ERROR = "Invalid email, password, or verification code.";
 export class PrismaInvalidCredentialsError extends Error { constructor() { super(IDENTITY_ERROR); this.name = "PrismaInvalidCredentialsError"; } }
+export class PrismaInvalidRecoveryTokenError extends Error { constructor() { super("The recovery link is invalid or has expired."); this.name = "PrismaInvalidRecoveryTokenError"; } }
 export class PrismaIdentityUnavailableError extends Error { constructor() { super("Identity service unavailable."); this.name = "PrismaIdentityUnavailableError"; } }
 
 type SessionTokens = { token: string; csrfToken: string; expiresAt: Date };
@@ -68,8 +71,82 @@ export class PrismaIdentityService {
   }
 
   async currentUser(userId: string) {
-    const user = await this.prisma.user.findFirst({ where: { id: userId, status: "active" }, select: { id: true, emailNormalized: true, displayName: true, emailVerifiedAt: true, createdAt: true } }).catch(() => { throw new PrismaIdentityUnavailableError(); });
-    return user ? { id: user.id, email: user.emailNormalized, displayName: user.displayName, emailVerifiedAt: user.emailVerifiedAt, createdAt: user.createdAt } : undefined;
+    const now = new Date();
+    const [user, grant] = await Promise.all([
+      this.prisma.user.findFirst({ where: { id: userId, status: "active" }, select: { id: true, emailNormalized: true, displayName: true, emailVerifiedAt: true, createdAt: true } }),
+      this.prisma.platformGrant.findFirst({ where: { userId, roleKey: "PLATFORM_ADMIN", revokedAt: null, startsAt: { lte: now }, expiresAt: { gt: now } }, select: { permissions: true } }),
+    ]).catch(() => { throw new PrismaIdentityUnavailableError(); });
+    return user ? { id: user.id, email: user.emailNormalized, displayName: user.displayName, emailVerifiedAt: user.emailVerifiedAt, createdAt: user.createdAt, platformPermissions: grant?.permissions ?? [] } : undefined;
+  }
+
+  async hasPlatformPermission(userId: string, permission?: string): Promise<boolean> {
+    const now = new Date();
+    const grant = await this.prisma.platformGrant.findFirst({
+      where: {
+        userId,
+        roleKey: "PLATFORM_ADMIN",
+        revokedAt: null,
+        startsAt: { lte: now },
+        expiresAt: { gt: now },
+        ...(permission ? { permissions: { has: permission } } : {}),
+      },
+      select: { id: true },
+    }).catch(() => { throw new PrismaIdentityUnavailableError(); });
+    return Boolean(grant);
+  }
+
+  async requestPasswordRecovery(email: string, emailProvider: EmailProvider): Promise<void> {
+    if (!emailProvider.isConfigured) {
+      warnEmailProviderUnconfigured();
+      return;
+    }
+    const emailNormalized = email.trim().toLowerCase();
+    const user = await this.prisma.user.findFirst({ where: { emailNormalized, status: "active" }, select: { id: true, emailNormalized: true } }).catch(() => { throw new PrismaIdentityUnavailableError(); });
+    if (!user) return;
+
+    const rawToken = randomBytes(32).toString("base64url");
+    const expiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_MINUTES * 60 * 1000);
+    await this.prisma.passwordResetToken.create({
+      data: { userId: user.id, tokenHash: sha256(rawToken), expiresAt },
+    }).catch(() => { throw new PrismaIdentityUnavailableError(); });
+
+    const resetUrl = `${this.config.webOrigin}/reset-password?token=${encodeURIComponent(rawToken)}`;
+    try {
+      await emailProvider.sendPasswordResetEmail({ to: user.emailNormalized, resetUrl, expiresInMinutes: PASSWORD_RESET_TTL_MINUTES });
+    } catch (error) {
+      const code = error instanceof Error ? error.name : "EMAIL_DELIVERY_FAILED";
+      console.error(JSON.stringify({ level: "error", event: "auth.recovery_email_failed", code }));
+    }
+  }
+
+  async resetPasswordWithToken(rawToken: string, newPassword: string): Promise<void> {
+    const tokenHash = sha256(rawToken.trim());
+    const now = new Date();
+    const passwordHash = await hashPassword(newPassword);
+
+    await this.prisma.$transaction(async (tx) => {
+      const tokenRow = await tx.passwordResetToken.findUnique({ where: { tokenHash }, select: { id: true, userId: true, usedAt: true, expiresAt: true } });
+      if (!tokenRow || tokenRow.usedAt !== null || tokenRow.expiresAt <= now) {
+        throw new PrismaInvalidRecoveryTokenError();
+      }
+      const consumed = await tx.passwordResetToken.updateMany({
+        where: { id: tokenRow.id, usedAt: null, expiresAt: { gt: now } },
+        data: { usedAt: now },
+      });
+      if (consumed.count !== 1) throw new PrismaInvalidRecoveryTokenError();
+
+      const updatedCred = await tx.userCredential.updateMany({
+        where: { userId: tokenRow.userId },
+        data: { passwordHash, passwordChangedAt: now },
+      });
+      if (updatedCred.count !== 1) throw new PrismaInvalidRecoveryTokenError();
+
+      await tx.passwordResetToken.updateMany({ where: { userId: tokenRow.userId, usedAt: null }, data: { usedAt: now } });
+      await tx.authSession.updateMany({ where: { userId: tokenRow.userId, revokedAt: null }, data: { revokedAt: now } });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }).catch((error: unknown) => {
+      if (error instanceof PrismaInvalidRecoveryTokenError) throw error;
+      throw new PrismaIdentityUnavailableError();
+    });
   }
 
   async authenticate(token: string) {

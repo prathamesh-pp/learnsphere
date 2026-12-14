@@ -1,12 +1,13 @@
 import type { NextFunction, Request, Response } from "express";
 import { Types } from "mongoose";
 import { UserCredentialModel } from "../models/user-credential.model.js";
-import { getCurrentUser, InvalidCredentialsError, login, register, beginTotpSetup, confirmTotpSetup } from "../services/auth.service.js";
+import { getCurrentUser, InvalidCredentialsError, InvalidRecoveryTokenError, login, register, beginTotpSetup, confirmTotpSetup, requestPasswordRecovery, resetPasswordWithToken } from "../services/auth.service.js";
+import { createEmailProvider } from "../services/email.service.js";
 import { deriveCsrfToken, sha256, revokeSession, rotateSession } from "../services/session.service.js";
 import { clearSessionCookie, parseSessionToken, setSessionCookie } from "../middleware/auth.middleware.js";
 import type { AppConfig } from "../config/env.js";
 
-export function createAuthController(config: AppConfig) {
+export function createAuthController(config: AppConfig, emailProvider = createEmailProvider(config)) {
   return {
     register: async (request: Request, response: Response, next: NextFunction) => {
       try {
@@ -55,9 +56,25 @@ export function createAuthController(config: AppConfig) {
         response.status(200).json({ data: { csrfToken } });
       } catch (error) { next(error); }
     },
-    recoveryInitiation: (_request: Request, response: Response) => {
-      // No delivery provider is configured. Always return the same response and never create a usable token.
-      response.status(503).json({ error: { code: "RECOVERY_UNAVAILABLE", message: "Account recovery is not enabled yet." } });
+    recoveryInitiation: async (request: Request, response: Response, next: NextFunction) => {
+      try {
+        await requestPasswordRecovery((request.body as { email: string }).email, config, emailProvider);
+        response.status(202).json({ data: { message: "If an account exists for that email, recovery instructions have been sent." } });
+      } catch (error) { next(error); }
+    },
+    recoveryConfirm: async (request: Request, response: Response, next: NextFunction) => {
+      try {
+        const body = request.body as { token: string; password: string };
+        await resetPasswordWithToken(body.token, body.password);
+        clearSessionCookie(response, config);
+        response.status(200).json({ data: { reset: true } });
+      } catch (error) {
+        if (error instanceof InvalidRecoveryTokenError) {
+          response.status(400).json({ error: { code: "RECOVERY_TOKEN_INVALID", message: "The recovery link is invalid or has expired." } });
+          return;
+        }
+        next(error);
+      }
     },
     beginMfa: async (request: Request, response: Response, next: NextFunction) => {
       try {

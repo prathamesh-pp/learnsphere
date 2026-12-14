@@ -362,4 +362,30 @@ describe("centralized session expiry", () => {
     await baseQuery("/auth/me", baseApi, {});
     expect(onUnauthorized).toHaveBeenCalledTimes(2);
   });
+
+  it("renders published course revenue summary once across loading transition without hook-order errors", () => {
+    setupInstructor({ loading: true });
+    const view = render(<MemoryRouter initialEntries={["/teach/courses/course-a"]}><Routes><Route path="/teach/courses/:courseId" element={<InstructorCoursePage />} /></Routes></MemoryRouter>);
+    expect(screen.getByText("Loading course…")).toBeTruthy();
+
+    mocks.managedCourseResult = { data: { data: { course: { ...courseFixture, status: "published" } } }, isLoading: false, isError: false, refetch: vi.fn() };
+    view.rerender(<MemoryRouter initialEntries={["/teach/courses/course-a"]}><Routes><Route path="/teach/courses/:courseId" element={<InstructorCoursePage />} /></Routes></MemoryRouter>);
+    expect(screen.getAllByRole("heading", { name: "Revenue summary" })).toHaveLength(1);
+    expect(screen.getByText("0 captured sales")).toBeTruthy();
+    expect(screen.getByText("Gross ₹0.00")).toBeTruthy();
+    expect(screen.getByText("Net ₹0.00")).toBeTruthy();
+    expect(screen.getByText("Withdrawable: ₹0.00. LearnSphere does not process payouts.")).toBeTruthy();
+  });
+
+  it("allows curriculum editing on published courses and surfaces authorization or invariant errors", async () => {
+    setupInstructor();
+    mocks.managedCourseResult = { data: { data: { course: { ...courseFixture, status: "published" } } }, isLoading: false, isError: false, refetch: vi.fn() };
+    render(<MemoryRouter initialEntries={["/teach/courses/course-a"]}><Routes><Route path="/teach/courses/:courseId" element={<InstructorCoursePage />} /></Routes></MemoryRouter>);
+    expect(screen.getByRole("heading", { name: "Build your curriculum" })).toBeTruthy();
+    expect(screen.getByText("Organize lessons into sections. Changes update the live course while preserving student progress.")).toBeTruthy();
+
+    mocks.failures.deleteLesson = { data: { error: { message: "Published courses require at least one published lesson." } } };
+    await userEvent.setup().click(screen.getAllByRole("button", { name: "Remove" })[2]!);
+    expect(await screen.findByText("Published courses require at least one published lesson.")).toBeTruthy();
+  });
 });

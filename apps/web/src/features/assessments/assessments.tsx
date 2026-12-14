@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { message } from "../../App";
 import {
   type AssessmentInput, type AssessmentSubmission, type QuestionInput, useAssessmentAttemptQuery, useAssessmentHistoryQuery, useAssessmentQuestionsQuery,
@@ -15,19 +15,30 @@ const blankAssessment: AssessmentInput = { title: "", description: "", instructi
 
 export function InstructorAssessmentsPage() {
   const { courseId = "", assessmentId = "", attemptId = "" } = useParams();
+  const location = useLocation();
+  const isSubmissionsRoute = Boolean(assessmentId) && !attemptId && location.pathname.endsWith("/submissions");
   const list = useInstructorAssessmentsQuery(courseId, { skip: !courseId || Boolean(attemptId) });
-  const questions = useAssessmentQuestionsQuery({ courseId, assessmentId }, { skip: !assessmentId || Boolean(attemptId) });
+  const questions = useAssessmentQuestionsQuery({ courseId, assessmentId }, { skip: !assessmentId || Boolean(attemptId) || isSubmissionsRoute });
   const submissions = useAssessmentSubmissionsQuery({ courseId, assessmentId }, { skip: !assessmentId || Boolean(attemptId) });
   const submission = useAssessmentSubmissionQuery({ courseId, assessmentId, attemptId }, { skip: !attemptId });
   const [createAssessment, creating] = useCreateAssessmentMutation(); const [createQuestion, addingQuestion] = useCreateAssessmentQuestionMutation();
   const [publishAssessment, publishing] = usePublishAssessmentMutation(); const [gradeAnswer, grading] = useGradeAssessmentAnswerMutation(); const [finalize, finalizing] = useFinalizeAssessmentGradeMutation();
   const [formError, setFormError] = useState("");
+  const [overallFeedback, setOverallFeedback] = useState("");
+  useEffect(() => {
+    if (submission.data?.data.attempt.feedback !== undefined) {
+      setOverallFeedback(submission.data.data.attempt.feedback ?? "");
+    }
+  }, [submission.data?.data.attempt.feedback]);
   if (attemptId) {
     const data = submission.data?.data;
-    return <main className="page-wrap assessment-page"><Link className="back-link" to={`/teach/courses/${courseId}/assessments/${assessmentId}`}>← Submissions</Link><div className="eyebrow">INSTRUCTOR REVIEW</div><h1>{data?.student?.displayName ?? "Submission"}</h1><p className="muted">Attempt {data?.attempt.attemptNumber} · {data?.attempt.gradingStatus}</p>{submission.isLoading ? <p role="status">Loading submission…</p> : submission.isError || !data ? <p className="notice error">{message(submission.error)}</p> : <><div className="assessment-question-list">{data.questions.map((question) => <GradeCard key={question.id} question={question} disabled={question.autoGrade || data.attempt.gradingStatus === "finalized"} saving={grading.isLoading} onSave={async (marksAwarded, feedback) => { await gradeAnswer({ courseId, assessmentId, attemptId, questionId: question.id, marksAwarded, feedback }).unwrap(); void submission.refetch(); }} />)}</div><label>Overall feedback<textarea id="overall-feedback" defaultValue={data.attempt.feedback ?? ""} maxLength={5000} /></label><button className="button primary" disabled={finalizing.isLoading || data.attempt.gradingStatus === "finalized"} onClick={async () => { const feedback = (document.getElementById("overall-feedback") as HTMLTextAreaElement).value; try { await finalize({ courseId, assessmentId, attemptId, feedback }).unwrap(); void submission.refetch(); } catch (error) { setFormError(message(error)); } }}>{finalizing.isLoading ? "Finalizing…" : "Finalize grade"}</button>{formError && <p className="inline-error" role="alert">{formError}</p>}</>}</main>;
+    return <main className="page-wrap assessment-page"><Link className="back-link" to={`/teach/courses/${courseId}/assessments/${assessmentId}/submissions`}>← Submissions</Link><div className="eyebrow">INSTRUCTOR REVIEW</div><h1>{data?.student?.displayName ?? "Submission"}</h1><p className="muted">Attempt {data?.attempt.attemptNumber} · {data?.attempt.gradingStatus}</p>{submission.isLoading ? <p role="status">Loading submission…</p> : submission.isError || !data ? <p className="notice error">{message(submission.error)}</p> : <><div className="assessment-question-list">{data.questions.map((question) => <GradeCard key={question.id} question={question} disabled={question.autoGrade || data.attempt.gradingStatus === "finalized"} saving={grading.isLoading} onSave={async (marksAwarded, feedback) => { await gradeAnswer({ courseId, assessmentId, attemptId, questionId: question.id, marksAwarded, feedback }).unwrap(); void submission.refetch(); }} />)}</div><label>Overall feedback<textarea value={overallFeedback} onChange={(event) => setOverallFeedback(event.currentTarget.value)} maxLength={5000} /></label><button className="button primary" disabled={finalizing.isLoading || data.attempt.gradingStatus === "finalized"} onClick={async () => { try { await finalize({ courseId, assessmentId, attemptId, feedback: overallFeedback }).unwrap(); void submission.refetch(); } catch (error) { setFormError(message(error)); } }}>{finalizing.isLoading ? "Finalizing…" : "Finalize grade"}</button>{formError && <p className="inline-error" role="alert">{formError}</p>}</>}</main>;
   }
   const assessments = list.data?.data.assessments ?? [];
   const selected = assessments.find((assessment) => assessment.id === assessmentId);
+  if (isSubmissionsRoute) {
+    return <main className="page-wrap assessment-page"><Link className="back-link" to={`/teach/courses/${courseId}/assessments/${assessmentId}`}>← Assessment</Link><div className="eyebrow">INSTRUCTOR SUBMISSIONS</div><h1>{selected?.title ?? "Submissions"}</h1><div className="assessment-panel"><h2>Submissions</h2>{submissions.isLoading ? <p role="status">Loading submissions…</p> : submissions.isError ? <p className="notice error" role="alert">{message(submissions.error)}</p> : submissions.data?.data.attempts.length ? submissions.data.data.attempts.map((item) => <Link className="assessment-row" key={item.id} to={`/teach/courses/${courseId}/assessments/${assessmentId}/submissions/${item.id}`}><span><b>{item.student?.displayName ?? "Learner"}</b><small>Attempt {item.attemptNumber} · {item.gradingStatus}</small></span><span>{item.marksAwarded ?? "Needs grading"}</span></Link>) : <p className="muted">No learner submissions yet.</p>}</div></main>;
+  }
   async function create(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); setFormError(""); const form = new FormData(event.currentTarget);
     const input: AssessmentInput = { ...blankAssessment, title: String(form.get("title")), description: String(form.get("description")), instructions: String(form.get("instructions")), type: String(form.get("type")) as AssessmentInput["type"], passingPercentage: Number(form.get("passingPercentage")), durationMinutes: form.get("durationMinutes") ? Number(form.get("durationMinutes")) : null, attemptLimit: Number(form.get("attemptLimit")) };
@@ -93,7 +104,7 @@ export function StudentAssessmentsPage() {
   const view = attemptQuery.data?.data; const current = view?.questions[currentIndex];
   useEffect(() => { const timer = window.setInterval(() => setClock(Date.now()), 1000); return () => window.clearInterval(timer); }, []);
   const remaining = useMemo(() => view?.attempt.expiresAt ? Math.max(0, Math.ceil((Date.parse(view.attempt.expiresAt) - clock) / 1000)) : null, [view?.attempt.expiresAt, clock]);
-  useEffect(() => { if (remaining === 0 && view?.attempt.state === "IN_PROGRESS") void submit({ courseId, assessmentId, attemptId }).unwrap().catch((error) => setNotice(message(error))); }, [remaining, view?.attempt.state, courseId, assessmentId, attemptId, submit]);
+  useEffect(() => { if (remaining === 0 && view?.attempt.state === "IN_PROGRESS" && !submitState.isLoading) void submit({ courseId, assessmentId, attemptId }).unwrap().catch((error) => setNotice(message(error))); }, [remaining, view?.attempt.state, submitState.isLoading, courseId, assessmentId, attemptId, submit]);
   if (enrollmentQuery.isLoading || (courseId && list.isLoading)) return <main className="page-wrap"><p role="status">Loading assessments…</p></main>;
   if (enrollmentQuery.isError || !courseId) return <main className="page-wrap"><div className="notice error">This course enrollment is unavailable.</div></main>;
   const assessments = list.data?.data.assessments ?? [];

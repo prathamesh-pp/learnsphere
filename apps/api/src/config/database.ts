@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { AuthSessionModel } from "../models/auth-session.model.js";
+import { PasswordResetTokenModel } from "../models/password-reset-token.model.js";
 import { PlatformGrantModel } from "../models/platform-grant.model.js";
 import { UserCredentialModel } from "../models/user-credential.model.js";
 import { UserModel } from "../models/user.model.js";
@@ -36,6 +37,9 @@ export const REQUIRED_INDEXES: readonly IndexSpec[] = [
   { collection: "usercredentials", key: { userId: 1 }, unique: true },
   { collection: "authsessions", key: { tokenHash: 1 }, unique: true },
   { collection: "authsessions", key: { expiresAt: 1 }, expireAfterSeconds: 0 },
+  { collection: "passwordresettokens", key: { tokenHash: 1 }, unique: true },
+  { collection: "passwordresettokens", key: { expiresAt: 1 }, expireAfterSeconds: 0 },
+  { collection: "passwordresettokens", key: { userId: 1, usedAt: 1 } },
   { collection: "platformgrants", key: { userId: 1, roleKey: 1, revokedAt: 1, startsAt: 1, expiresAt: 1 } },
   { collection: "organizations", key: { slug: 1 }, unique: true },
   { collection: "organizations", key: { status: 1, kind: 1 } },
@@ -164,7 +168,7 @@ async function hasRequiredMongoIndexes(): Promise<boolean> {
 
 async function createRequiredIndexes(): Promise<void> {
   // Create only declared indexes. Never call syncIndexes(), which can drop existing indexes.
-  await Promise.all([UserModel.createIndexes(), UserCredentialModel.createIndexes(), AuthSessionModel.createIndexes(), PlatformGrantModel.createIndexes(), OrganizationModel.createIndexes(), OrganizationMembershipModel.createIndexes(), OrganizationInvitationModel.createIndexes(), AuditEventModel.createIndexes(), CourseModel.createIndexes(), LessonModel.createIndexes(), EnrollmentModel.createIndexes(), LessonProgressModel.createIndexes(), MediaAssetModel.createIndexes(), MediaUploadIntentModel.createIndexes(), AssessmentModel.createIndexes(), AssessmentQuestionModel.createIndexes(), AssessmentAttemptModel.createIndexes(), AssessmentAnswerModel.createIndexes(), CourseCompletionModel.createIndexes(), CertificateModel.createIndexes(), CartItemModel.createIndexes(), CouponModel.createIndexes(), CouponRedemptionModel.createIndexes(), OrderModel.createIndexes(), PaymentModel.createIndexes(), RefundModel.createIndexes(), WebhookEventModel.createIndexes(), SocialProfileModel.createIndexes(), SocialRelationModel.createIndexes(), SocialPostModel.createIndexes(), SocialCommentModel.createIndexes(), CommunityModel.createIndexes(), CommunityMembershipModel.createIndexes(), ConversationModel.createIndexes(), ConversationMemberModel.createIndexes(), SocialMessageModel.createIndexes(), SocialNotificationModel.createIndexes(), SocialNotificationPreferenceModel.createIndexes(), SocialReportModel.createIndexes(), JobCompanyProfileModel.createIndexes(), JobListingModel.createIndexes(), JobApplicationModel.createIndexes(), JobApplicationEventModel.createIndexes(), JobApplicationNoteModel.createIndexes(), SavedJobModel.createIndexes(), JobInterviewModel.createIndexes()]);
+  await Promise.all([UserModel.createIndexes(), UserCredentialModel.createIndexes(), AuthSessionModel.createIndexes(), PasswordResetTokenModel.createIndexes(), PlatformGrantModel.createIndexes(), OrganizationModel.createIndexes(), OrganizationMembershipModel.createIndexes(), OrganizationInvitationModel.createIndexes(), AuditEventModel.createIndexes(), CourseModel.createIndexes(), LessonModel.createIndexes(), EnrollmentModel.createIndexes(), LessonProgressModel.createIndexes(), MediaAssetModel.createIndexes(), MediaUploadIntentModel.createIndexes(), AssessmentModel.createIndexes(), AssessmentQuestionModel.createIndexes(), AssessmentAttemptModel.createIndexes(), AssessmentAnswerModel.createIndexes(), CourseCompletionModel.createIndexes(), CertificateModel.createIndexes(), CartItemModel.createIndexes(), CouponModel.createIndexes(), CouponRedemptionModel.createIndexes(), OrderModel.createIndexes(), PaymentModel.createIndexes(), RefundModel.createIndexes(), WebhookEventModel.createIndexes(), SocialProfileModel.createIndexes(), SocialRelationModel.createIndexes(), SocialPostModel.createIndexes(), SocialCommentModel.createIndexes(), CommunityModel.createIndexes(), CommunityMembershipModel.createIndexes(), ConversationModel.createIndexes(), ConversationMemberModel.createIndexes(), SocialMessageModel.createIndexes(), SocialNotificationModel.createIndexes(), SocialNotificationPreferenceModel.createIndexes(), SocialReportModel.createIndexes(), JobCompanyProfileModel.createIndexes(), JobListingModel.createIndexes(), JobApplicationModel.createIndexes(), JobApplicationEventModel.createIndexes(), JobApplicationNoteModel.createIndexes(), SavedJobModel.createIndexes(), JobInterviewModel.createIndexes()]);
   if (!await hasRequiredMongoIndexes()) throw new Error("Required MongoDB indexes are unavailable.");
 }
 

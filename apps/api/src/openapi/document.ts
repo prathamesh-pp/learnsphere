@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { loginSchema, recoveryInitiationSchema, registrationSchema, totpVerifySchema } from "../validators/auth.validators.js";
+import { loginSchema, recoveryInitiationSchema, recoveryResetSchema, registrationSchema, totpVerifySchema } from "../validators/auth.validators.js";
 import { createOrganizationSchema, invitationSchema, acceptInvitationSchema, memberRolesSchema, memberQuerySchema, updateOrganizationSchema } from "../validators/organization.validators.js";
 import { createCourseSchema, updateCourseSchema, createLessonSchema, lessonSchema, sectionSchema, updateSectionSchema, sectionOrderSchema, lessonMoveSchema, lessonOrderSchema, videoProgressSchema, discoveryQuerySchema, cursorQuerySchema, marketplaceQuerySchema } from "../validators/course.validators.js";
 import { uploadGrantSchema } from "../validators/media.validators.js";
@@ -34,7 +34,8 @@ const add = (method: string, path: string, summary: string, tag: string, options
 // Authentication routes are mounted below /api/v1/auth.
 add("post", "/auth/register", "Register an account", "Authentication", { auth: false, body: "Registration", success: 202, rateLimit: "3 requests per 60 minutes per source IP, in this process." });
 add("post", "/auth/login", "Create a session", "Authentication", { auth: false, body: "Login", success: 200, rateLimit: "10 requests per 15 minutes per source IP, in this process.", description: "Sets an HttpOnly, SameSite=Lax session cookie. Production cookies are Secure and use the __Host- prefix. MFA code and recovery code are mutually exclusive." });
-add("post", "/auth/recovery", "Request account recovery", "Authentication", { auth: false, body: "RecoveryRequest", success: 503, rateLimit: "3 requests per 60 minutes per source IP, in this process.", description: "Recovery delivery is not configured and always returns RECOVERY_UNAVAILABLE." });
+add("post", "/auth/recovery", "Request account recovery", "Authentication", { auth: false, body: "RecoveryRequest", success: 202, rateLimit: "3 requests per 60 minutes per source IP, in this process.", description: "Always returns a generic 202 response to prevent account enumeration; sends a reset link via Resend when configured." });
+add("post", "/auth/recovery/confirm", "Reset password using a recovery token", "Authentication", { auth: false, body: "RecoveryConfirm", success: 200, rateLimit: "3 requests per 60 minutes per source IP, in this process." });
 add("get", "/auth/csrf", "Get the current CSRF token", "Authentication", { success: 200 });
 add("get", "/auth/me", "Get the current user", "Authentication", { success: 200 });
 add("post", "/auth/logout", "Revoke the current session", "Authentication", { success: 204 });
@@ -176,6 +177,7 @@ const zodSchemas: Record<string, z.ZodType> = {
   Registration: registrationSchema,
   Login: loginSchema,
   RecoveryRequest: recoveryInitiationSchema,
+  RecoveryConfirm: recoveryResetSchema,
   TotpVerify: totpVerifySchema,
   CreateOrganization: createOrganizationSchema,
   CreateInvitation: invitationSchema,
@@ -236,6 +238,7 @@ const requestExamples: Record<string, unknown> = {
   Registration: { email: "learner@example.test", displayName: "Sample Learner", password: "example-only-password-123" },
   Login: { email: "learner@example.test", password: "example-only-password-123" },
   RecoveryRequest: { email: "learner@example.test" },
+  RecoveryConfirm: { token: "example-only-reset-token-12345", password: "example-only-password-123" },
   TotpVerify: { code: "123456" },
   CreateOrganization: { name: "Sample Academy", slug: "sample-academy", kind: "institution" },
   CreateCourse: { title: "Introduction to Data", slug: "introduction-to-data", shortDescription: "A sample course", description: "Example request only.", category: "Technology", difficulty: "beginner" },
@@ -286,7 +289,6 @@ function operationFor(route: RouteDoc) {
   if (route.path.endsWith("/access")) parameters.push({ name: "disposition", in: "query", required: false, schema: { type: "string", enum: ["inline", "attachment"], default: "inline" } });
 
   const responses: Record<string, unknown> = { [String(route.success ?? 200)]: successResponse(route.success ?? 200, route) };
-  if (route.path === "/auth/recovery") responses["503"] = { ...errorResponse("Account recovery is unavailable because no delivery provider is configured."), content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorEnvelope" }, example: { error: { code: "RECOVERY_UNAVAILABLE", message: "Account recovery is not enabled yet." } } } } };
   if (route.path === "/health/ready") responses["503"] = successResponse(503, route);
   for (const [status, description] of Object.entries({
     400: "Invalid JSON or validated request input.",

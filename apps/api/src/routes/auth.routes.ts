@@ -3,7 +3,7 @@ import type { AppConfig } from "../config/env.js";
 import { createAuthController } from "../controllers/auth.controller.js";
 import { createAuthRateLimiter } from "../middleware/auth-rate-limit.middleware.js";
 import { createAuthenticatedRouter } from "./authenticated.router.js";
-import { loginSchema, recoveryInitiationSchema, registrationSchema, totpVerifySchema } from "../validators/auth.validators.js";
+import { loginSchema, recoveryInitiationSchema, recoveryResetSchema, registrationSchema, totpVerifySchema } from "../validators/auth.validators.js";
 import { validateBody } from "../middleware/validate.middleware.js";
 
 export function createAuthRouter(config: AppConfig): Router {
@@ -18,6 +18,7 @@ export function createAuthRouter(config: AppConfig): Router {
   router.post("/register", registrationLimiter, validateBody(registrationSchema), controller.register);
   router.post("/login", loginLimiter, validateBody(loginSchema), controller.login);
   router.post("/recovery", recoveryLimiter, validateBody(recoveryInitiationSchema), controller.recoveryInitiation);
+  router.post("/recovery/confirm", recoveryLimiter, validateBody(recoveryResetSchema), controller.recoveryConfirm);
   authenticated.get("/csrf", controller.csrf);
   authenticated.get("/me", controller.currentUser);
   authenticated.post("/logout", controller.logout);

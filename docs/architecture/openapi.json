@@ -488,7 +488,7 @@
           "Authentication"
         ],
         "summary": "Request account recovery",
-        "description": "Recovery delivery is not configured and always returns RECOVERY_UNAVAILABLE.",
+        "description": "Always returns a generic 202 response to prevent account enumeration; sends a reset link via Resend when configured.",
         "parameters": [
           {
             "name": "Origin",
@@ -515,6 +515,25 @@
           }
         },
         "responses": {
+          "202": {
+            "description": "The request was accepted.",
+            "headers": {
+              "x-request-id": {
+                "description": "Server-generated correlation identifier.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
           "400": {
             "description": "Invalid JSON or validated request input.",
             "headers": {
@@ -649,7 +668,7 @@
             }
           },
           "503": {
-            "description": "Account recovery is unavailable because no delivery provider is configured.",
+            "description": "A required dependency or operation is unavailable.",
             "headers": {
               "x-request-id": {
                 "description": "Server-generated correlation identifier.",
@@ -663,12 +682,215 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
-                },
-                "example": {
-                  "error": {
-                    "code": "RECOVERY_UNAVAILABLE",
-                    "message": "Account recovery is not enabled yet."
-                  }
+                }
+              }
+            }
+          }
+        },
+        "x-learnsphere-rate-limit": "3 requests per 60 minutes per source IP, in this process."
+      }
+    },
+    "/auth/recovery/confirm": {
+      "post": {
+        "operationId": "postAuthRecoveryConfirm",
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Reset password using a recovery token",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "description": "Must exactly match configured WEB_ORIGIN. Browsers set this automatically.",
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecoveryConfirm"
+              },
+              "example": {
+                "token": "example-only-reset-token-12345",
+                "password": "example-only-password-123"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The request succeeded.",
+            "headers": {
+              "x-request-id": {
+                "description": "Server-generated correlation identifier.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid JSON or validated request input.",
+            "headers": {
+              "x-request-id": {
+                "description": "Server-generated correlation identifier.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A valid authenticated session is required.",
+            "headers": {
+              "x-request-id": {
+                "description": "Server-generated correlation identifier.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The origin, CSRF token, MFA freshness, or permission check was rejected.",
+            "headers": {
+              "x-request-id": {
+                "description": "Server-generated correlation identifier.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource is absent or intentionally concealed.",
+            "headers": {
+              "x-request-id": {
+                "description": "Server-generated correlation identifier.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body exceeds the configured JSON limit.",
+            "headers": {
+              "x-request-id": {
+                "description": "Server-generated correlation identifier.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The endpoint rate limit was exceeded.",
+            "headers": {
+              "x-request-id": {
+                "description": "Server-generated correlation identifier.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected error occurred; use x-request-id when contacting support.",
+            "headers": {
+              "x-request-id": {
+                "description": "Server-generated correlation identifier.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A required dependency or operation is unavailable.",
+            "headers": {
+              "x-request-id": {
+                "description": "Server-generated correlation identifier.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -31840,6 +32062,27 @@
         },
         "required": [
           "email"
+        ],
+        "additionalProperties": false
+      },
+      "RecoveryConfirm": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "minLength": 20,
+            "maxLength": 200
+          },
+          "password": {
+            "type": "string",
+            "minLength": 12,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "token",
+          "password"
         ],
         "additionalProperties": false
       },

@@ -1,0 +1,327 @@
+import { randomBytes } from "node:crypto";
+import { Prisma, type PrismaClient } from "@prisma/client";
+import type { OrganizationRole } from "@lms/shared";
+import { rolesAllow } from "./organization.service.js";
+import { sha256 } from "./session.service.js";
+
+export class PrismaOrganizationError extends Error {
+  constructor(readonly status: 403 | 404 | 409 | 422, readonly code: string) {
+    super(code);
+    this.name = "PrismaOrganizationError";
+  }
+}
+
+export class PrismaOrganizationService {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  async listUserOrganizations(userId: string) {
+    const memberships = await this.prisma.organizationMembership.findMany({
+      where: { userId, status: "active", organization: { status: "active" } },
+      include: {
+        organization: { select: { id: true, name: true, slug: true, kind: true } },
+        roleBindings: { select: { role: true } },
+      },
+      orderBy: { joinedAt: "asc" },
+    });
+    return memberships.map((item) => ({
+      id: item.organization.id,
+      name: item.organization.name,
+      slug: item.organization.slug,
+      kind: item.organization.kind,
+      roles: item.roleBindings.map((r) => r.role as OrganizationRole),
+      joinedAt: item.joinedAt,
+    }));
+  }
+
+  async getMembershipRoles(userId: string, organizationId: string): Promise<OrganizationRole[] | null> {
+    const membership = await this.prisma.organizationMembership.findFirst({
+      where: { userId, tenantId: organizationId, status: "active", organization: { status: "active" } },
+      include: { roleBindings: { select: { role: true } } },
+    });
+    return membership ? membership.roleBindings.map((r) => r.role as OrganizationRole) : null;
+  }
+
+  async createOrganization(
+    actorId: string,
+    input: { name: string; slug: string; kind: "institution" | "company" | "program"; settings?: Record<string, unknown> },
+    requestId: string,
+  ) {
+    const initialRole: OrganizationRole = input.kind === "company" ? "COMPANY_ADMIN" : "ORGANIZATION_ADMIN";
+    return this.prisma.$transaction(async (tx) => {
+      const organization = await tx.organization.create({
+        data: {
+          name: input.name.trim(),
+          slug: input.slug.trim().toLowerCase(),
+          kind: input.kind,
+          status: "active",
+          settings: (input.settings ?? {}) as Prisma.InputJsonValue,
+          createdBy: actorId,
+        },
+      });
+      const membership = await tx.organizationMembership.create({
+        data: {
+          tenantId: organization.id,
+          userId: actorId,
+          status: "active",
+          roleBindings: { create: [{ role: initialRole }] },
+        },
+      });
+      await tx.auditEvent.create({
+        data: {
+          tenantId: organization.id,
+          actorId,
+          action: "organization.created",
+          resourceType: "organization",
+          resourceId: organization.id,
+          requestId,
+          metadata: { kind: input.kind, membershipId: membership.id },
+        },
+      });
+      return organization;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
+  async updateMemberRoles(
+    actorId: string,
+    organizationId: string,
+    targetUserId: string,
+    roles: readonly OrganizationRole[],
+    requestId: string,
+  ) {
+    const uniqueRoles = [...new Set(roles)];
+    return this.prisma.$transaction(async (tx) => {
+      const actorMember = await tx.organizationMembership.findFirst({
+        where: { tenantId: organizationId, userId: actorId, status: "active" },
+        include: { roleBindings: { select: { role: true } } },
+      });
+      const actorRoles = actorMember?.roleBindings.map((r) => r.role) ?? [];
+      if (
+        !actorMember ||
+        !rolesAllow(actorRoles, "member.manage") ||
+        uniqueRoles.some(
+          (role) =>
+            (role === "ORGANIZATION_ADMIN" && !actorRoles.includes("ORGANIZATION_ADMIN")) ||
+            (role === "COMPANY_ADMIN" && !actorRoles.includes("COMPANY_ADMIN")),
+        )
+      ) {
+        throw new PrismaOrganizationError(403, "FORBIDDEN");
+      }
+
+      const targetMember = await tx.organizationMembership.findFirst({
+        where: { tenantId: organizationId, userId: targetUserId, status: "active" },
+        include: { roleBindings: { select: { role: true } } },
+      });
+      if (!targetMember) throw new PrismaOrganizationError(404, "NOT_FOUND");
+      const previous = targetMember.roleBindings.map((r) => r.role);
+      const ownerRole = previous.includes("COMPANY_ADMIN") ? "COMPANY_ADMIN" : "ORGANIZATION_ADMIN";
+      if (previous.includes(ownerRole) && !uniqueRoles.includes(ownerRole)) {
+        const otherOwners = await tx.organizationMembership.count({
+          where: {
+            tenantId: organizationId,
+            status: "active",
+            id: { not: targetMember.id },
+            roleBindings: { some: { role: ownerRole } },
+          },
+        });
+        if (otherOwners < 1) throw new PrismaOrganizationError(409, "LAST_OWNER");
+      }
+
+      await tx.organizationMembershipRole.deleteMany({ where: { membershipId: targetMember.id } });
+      await tx.organizationMembershipRole.createMany({
+        data: uniqueRoles.map((role) => ({ membershipId: targetMember.id, role })),
+      });
+      await tx.auditEvent.create({
+        data: {
+          tenantId: organizationId,
+          actorId,
+          action: "organization.member.roles_changed",
+          resourceType: "organizationMembership",
+          resourceId: targetMember.id,
+          requestId,
+          metadata: { targetUserId, previousRoles: previous, roles: uniqueRoles },
+        },
+      });
+      return { id: targetMember.id, userId: targetUserId, roles: uniqueRoles };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
+  async createInvitation(
+    actorId: string,
+    organizationId: string,
+    email: string,
+    roles: readonly OrganizationRole[],
+    requestId: string,
+  ) {
+    const emailNormalized = email.trim().toLowerCase();
+    const rawToken = randomBytes(32).toString("base64url");
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const invitation = await this.prisma.$transaction(async (tx) => {
+      const actorMember = await tx.organizationMembership.findFirst({
+        where: { tenantId: organizationId, userId: actorId, status: "active" },
+        include: { roleBindings: { select: { role: true } } },
+      });
+      const actorRoles = actorMember?.roleBindings.map((r) => r.role) ?? [];
+      if (!actorMember || !rolesAllow(actorRoles, "member.invite")) {
+        throw new PrismaOrganizationError(403, "FORBIDDEN");
+      }
+      const existingPending = await tx.organizationInvitation.findFirst({
+        where: {
+          tenantId: organizationId,
+          emailNormalized,
+          status: "pending",
+          expiresAt: { gt: new Date() },
+        },
+        select: { id: true },
+      });
+      if (existingPending) {
+        throw new PrismaOrganizationError(409, "DUPLICATE_INVITATION");
+      }
+      const created = await tx.organizationInvitation.create({
+        data: {
+          tenantId: organizationId,
+          emailNormalized,
+          tokenHash: sha256(rawToken),
+          invitedBy: actorId,
+          status: "pending",
+          expiresAt,
+          roleBindings: { create: [...new Set(roles)].map((role) => ({ role })) },
+        },
+      });
+      await tx.auditEvent.create({
+        data: {
+          tenantId: organizationId,
+          actorId,
+          action: "organization.invitation.created",
+          resourceType: "organizationInvitation",
+          resourceId: created.id,
+          requestId,
+          metadata: { emailNormalized, roles },
+        },
+      });
+      return created;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    return { id: invitation.id, token: rawToken, expiresAt };
+  }
+
+  async listMembers(organizationId: string, cursor?: string, limit = 25) {
+    const take = Math.min(Math.max(limit, 1), 100);
+    const rows = await this.prisma.organizationMembership.findMany({
+      where: {
+        tenantId: organizationId,
+        status: "active",
+        ...(cursor ? { id: { gt: cursor } } : {}),
+      },
+      include: { roleBindings: { select: { role: true } } },
+      orderBy: { id: "asc" },
+      take: take + 1,
+    });
+    const hasMore = rows.length > take;
+    const items = rows.slice(0, take).map((row) => ({
+      id: row.id,
+      userId: row.userId,
+      roles: row.roleBindings.map((r) => r.role as OrganizationRole),
+      joinedAt: row.joinedAt,
+    }));
+    return { items, hasMore, nextCursor: hasMore ? items.at(-1)?.id ?? null : null };
+  }
+
+  async acceptInvitation(actorId: string, rawToken: string, requestId: string) {
+    const now = new Date();
+    const tokenHash = sha256(rawToken);
+    return this.prisma.$transaction(async (tx) => {
+      const invite = await tx.organizationInvitation.findUnique({
+        where: { tokenHash },
+        include: { roleBindings: { select: { role: true } } },
+      });
+      if (!invite || invite.status !== "pending" || invite.expiresAt <= now) {
+        if (invite && invite.status === "pending" && invite.expiresAt <= now) {
+          await tx.organizationInvitation.update({ where: { id: invite.id }, data: { status: "expired" } });
+        }
+        throw new PrismaOrganizationError(404, "INVITATION_INVALID");
+      }
+      const user = await tx.user.findFirst({ where: { id: actorId, status: "active" }, select: { emailNormalized: true } });
+      if (!user || user.emailNormalized !== invite.emailNormalized) {
+        throw new PrismaOrganizationError(403, "FORBIDDEN");
+      }
+      const claimed = await tx.organizationInvitation.updateMany({
+        where: { id: invite.id, status: "pending", expiresAt: { gt: now } },
+        data: { status: "accepted", acceptedAt: now, acceptedBy: actorId },
+      });
+      if (claimed.count !== 1) throw new PrismaOrganizationError(404, "INVITATION_INVALID");
+
+      const roles = invite.roleBindings.map((r) => r.role as OrganizationRole);
+      const membership = await tx.organizationMembership.upsert({
+        where: { tenantId_userId: { tenantId: invite.tenantId, userId: actorId } },
+        create: {
+          tenantId: invite.tenantId,
+          userId: actorId,
+          status: "active",
+          invitedBy: invite.invitedBy,
+          roleBindings: { create: roles.map((role) => ({ role })) },
+        },
+        update: {
+          status: "active",
+          joinedAt: now,
+        },
+      });
+      await tx.organizationMembershipRole.deleteMany({ where: { membershipId: membership.id } });
+      await tx.organizationMembershipRole.createMany({
+        data: roles.map((role) => ({ membershipId: membership.id, role })),
+      });
+      await tx.auditEvent.create({
+        data: {
+          tenantId: invite.tenantId,
+          actorId,
+          action: "organization.invitation.accepted",
+          resourceType: "organizationInvitation",
+          resourceId: invite.id,
+          requestId,
+          metadata: { membershipId: membership.id, roles },
+        },
+      });
+      return { organizationId: invite.tenantId, membershipId: membership.id, roles };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
+  async removeMember(actorId: string, organizationId: string, targetUserId: string, requestId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const actorMember = await tx.organizationMembership.findFirst({
+        where: { tenantId: organizationId, userId: actorId, status: "active" },
+        include: { roleBindings: { select: { role: true } } },
+      });
+      const actorRoles = actorMember?.roleBindings.map((r) => r.role) ?? [];
+      if (!actorMember || !rolesAllow(actorRoles, "member.manage")) {
+        throw new PrismaOrganizationError(403, "FORBIDDEN");
+      }
+      const target = await tx.organizationMembership.findFirst({
+        where: { tenantId: organizationId, userId: targetUserId, status: "active" },
+        include: { roleBindings: { select: { role: true } } },
+      });
+      if (!target) throw new PrismaOrganizationError(404, "NOT_FOUND");
+      const targetRoles = target.roleBindings.map((r) => r.role);
+      const ownerRole = targetRoles.includes("COMPANY_ADMIN") ? "COMPANY_ADMIN" : "ORGANIZATION_ADMIN";
+      if (targetRoles.includes(ownerRole)) {
+        const owners = await tx.organizationMembership.count({
+          where: {
+            tenantId: organizationId,
+            status: "active",
+            roleBindings: { some: { role: ownerRole } },
+          },
+        });
+        if (owners <= 1) throw new PrismaOrganizationError(409, "LAST_OWNER");
+      }
+      await tx.organizationMembership.update({ where: { id: target.id }, data: { status: "left" } });
+      await tx.auditEvent.create({
+        data: {
+          tenantId: organizationId,
+          actorId,
+          action: "organization.member.removed",
+          resourceType: "organizationMembership",
+          resourceId: target.id,
+          requestId,
+          metadata: { targetUserId },
+        },
+      });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+}

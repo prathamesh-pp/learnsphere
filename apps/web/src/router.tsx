@@ -1,6 +1,7 @@
-import { Navigate, Outlet, createBrowserRouter, useLocation } from "react-router-dom";
+import { Link, Navigate, Outlet, createBrowserRouter, useLocation } from "react-router-dom";
+import { INSTRUCTOR_ROLES, RECRUITMENT_ROLES, type OrganizationRole } from "@lms/shared";
 import { App } from "./App";
-import { useCurrentUserQuery } from "./services/api";
+import { useCurrentUserQuery, useMyOrganizationsQuery } from "./services/api";
 import { CourseDetailPage, CourseDiscoveryPage } from "./features/courses/discovery";
 import { InstructorDashboardPage, InstructorCoursePage } from "./features/courses/instructor";
 import { LearningDashboardPage, LearningPage } from "./features/courses/learning";
@@ -11,7 +12,8 @@ import { CommunityPage } from "./features/community/community";
 import { CareerProfilePage, JobAlertsPage, JobBoardPage, JobDetailPage, JobModerationPage, MyApplicationsPage, RecruiterApplicationsPage, RecruiterInterviewsPage, RecruiterPage, SavedJobsPage } from "./features/jobs/jobs";
 import { AboutPage, CareerEntryPage, LandingPage, ProfileEntryPage } from "./pages/public";
 import { DashboardPage } from "./pages/dashboard";
-import { ForgotPasswordPage, LoginPage, RegisterPage } from "./pages/auth";
+import { ForgotPasswordPage, LoginPage, RegisterPage, ResetPasswordPage } from "./pages/auth";
+import { SecuritySettingsPage } from "./pages/security";
 
 function RequireAuth() {
   const session = useCurrentUserQuery(); const location = useLocation();
@@ -24,17 +26,42 @@ function RequireAuth() {
   return <Outlet/>;
 }
 
+function RequireRole({ allowedRoles, requiredPlatformPermission }: { allowedRoles?: readonly OrganizationRole[]; requiredPlatformPermission?: string }) {
+  const session = useCurrentUserQuery();
+  const orgs = useMyOrganizationsQuery(undefined, { skip: !allowedRoles || !session.data?.data.user });
+  if (session.isLoading || (allowedRoles && orgs.isLoading)) {
+    return <main className="center-state"><span className="spinner" />Checking your access…</main>;
+  }
+  if (allowedRoles && orgs.isError) {
+    return <main className="protected-unavailable" role="alert"><span className="eyebrow">ACCESS CHECK</span><h1>We could not verify your permissions.</h1><p>Please check your connection and try again.</p><button className="button button-dark" onClick={() => void orgs.refetch()}>Try again</button><Link to="/dashboard">Back to dashboard</Link></main>;
+  }
+  const user = session.data?.data.user;
+  const hasPlatformPermission = requiredPlatformPermission ? Boolean(user?.platformPermissions?.includes(requiredPlatformPermission)) : true;
+  const hasOrgRole = allowedRoles ? (orgs.data?.data.organizations ?? []).some((org) => org.roles.some((role) => allowedRoles.includes(role))) : true;
+  if (!hasPlatformPermission || !hasOrgRole) {
+    return <main className="protected-unavailable" role="alert"><span className="eyebrow">ACCESS RESTRICTED</span><h1>You do not have permission to view this page.</h1><p>This workspace is restricted to authorized {requiredPlatformPermission ? "platform moderators" : "organization members"}.</p><Link className="button button-dark" to="/dashboard">Back to dashboard</Link><Link to="/courses">Browse courses</Link></main>;
+  }
+  return <Outlet />;
+}
+
 export const router = createBrowserRouter([
   { path: "/verify/:code", element: <PublicCertificateVerificationPage/> },
-  { path: "/login", element: <LoginPage/> }, { path: "/register", element: <RegisterPage/> }, { path: "/forgot-password", element: <ForgotPasswordPage/> },
+  { path: "/login", element: <LoginPage/> }, { path: "/register", element: <RegisterPage/> }, { path: "/forgot-password", element: <ForgotPasswordPage/> }, { path: "/reset-password", element: <ResetPasswordPage/> },
   { element: <App/>, children: [
     { index: true, element: <LandingPage/> }, { path: "courses", element: <CourseDiscoveryPage/> }, { path: "courses/:courseId", element: <CourseDetailPage/> },
     { path: "career", element: <CareerEntryPage/> }, { path: "about", element: <AboutPage/> }, { path: "profile", element: <ProfileEntryPage/> }, { path: "jobs", element: <JobBoardPage/> }, { path: "jobs/:jobId", element: <JobDetailPage/> },
     { element: <RequireAuth/>, children: [
-      { path: "dashboard", element: <DashboardPage/> }, { path: "cart", element: <CartPage/> }, { path: "purchases", element: <PurchasesPage/> }, { path: "community", element: <CommunityPage/> },
+      { path: "dashboard", element: <DashboardPage/> }, { path: "settings/security", element: <SecuritySettingsPage/> }, { path: "cart", element: <CartPage/> }, { path: "purchases", element: <PurchasesPage/> }, { path: "community", element: <CommunityPage/> },
       { path: "jobs/saved", element: <SavedJobsPage/> }, { path: "jobs/alerts", element: <JobAlertsPage/> }, { path: "applications", element: <MyApplicationsPage/> }, { path: "applications/:applicationId", element: <MyApplicationsPage/> }, { path: "profile/career", element: <CareerProfilePage/> },
-      { path: "recruiter", element: <RecruiterPage/> }, { path: "recruiter/interviews", element: <RecruiterInterviewsPage/> }, { path: "recruiter/jobs/:jobId/applications", element: <RecruiterApplicationsPage/> }, { path: "admin/jobs", element: <JobModerationPage/> },
-      { path: "teach", element: <InstructorDashboardPage/> }, { path: "teach/courses/new", element: <InstructorCoursePage/> }, { path: "teach/courses/:courseId", element: <InstructorCoursePage/> }, { path: "teach/courses/:courseId/assessments", element: <InstructorAssessmentsPage/> }, { path: "teach/courses/:courseId/assessments/:assessmentId", element: <InstructorAssessmentsPage/> }, { path: "teach/courses/:courseId/assessments/:assessmentId/submissions/:attemptId", element: <InstructorAssessmentsPage/> },
+      { element: <RequireRole allowedRoles={RECRUITMENT_ROLES}/>, children: [
+        { path: "recruiter", element: <RecruiterPage/> }, { path: "recruiter/interviews", element: <RecruiterInterviewsPage/> }, { path: "recruiter/jobs/:jobId/applications", element: <RecruiterApplicationsPage/> },
+      ] },
+      { element: <RequireRole requiredPlatformPermission="jobs.listing.moderate"/>, children: [
+        { path: "admin/jobs", element: <JobModerationPage/> },
+      ] },
+      { element: <RequireRole allowedRoles={INSTRUCTOR_ROLES}/>, children: [
+        { path: "teach", element: <InstructorDashboardPage/> }, { path: "teach/courses/new", element: <InstructorCoursePage/> }, { path: "teach/courses/:courseId", element: <InstructorCoursePage/> }, { path: "teach/courses/:courseId/assessments", element: <InstructorAssessmentsPage/> }, { path: "teach/courses/:courseId/assessments/:assessmentId", element: <InstructorAssessmentsPage/> }, { path: "teach/courses/:courseId/assessments/:assessmentId/submissions", element: <InstructorAssessmentsPage/> }, { path: "teach/courses/:courseId/assessments/:assessmentId/submissions/:attemptId", element: <InstructorAssessmentsPage/> },
+      ] },
       { path: "learn", element: <LearningDashboardPage/> }, { path: "certificates", element: <CertificateCollectionPage/> }, { path: "learn/:enrollmentId", element: <LearningPage/> }, { path: "learn/:enrollmentId/assessments", element: <StudentAssessmentsPage/> }, { path: "learn/:enrollmentId/assessments/:assessmentId", element: <StudentAssessmentsPage/> }, { path: "learn/:enrollmentId/assessments/:assessmentId/attempts/:attemptId", element: <StudentAssessmentsPage/> },
     ] },
     { path: "*", element: <Navigate to="/" replace/> },

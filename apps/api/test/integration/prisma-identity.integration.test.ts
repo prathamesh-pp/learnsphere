@@ -2,18 +2,12 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, test } from "node:test";
 import { createTotp } from "../../src/security/mfa-crypto.js";
-import { getPrismaClient } from "../../src/config/prisma-client.js";
 import type { AppConfig } from "../../src/config/env.js";
 import { PrismaIdentityService, PrismaInvalidCredentialsError } from "../../src/services/prisma-identity.service.js";
+import { sha256 } from "../../src/security/auth-crypto.js";
+import { createPostgresTestPrisma } from "./postgres-test-helper.js";
 
-const databaseUrl = process.env.PG_IDENTITY_TEST_URL;
-if (!databaseUrl) throw new Error("PG_IDENTITY_TEST_URL must explicitly target the isolated local learnsphere_identity_test database.");
-const parsed = new URL(databaseUrl);
-if (!(parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "::1") || parsed.pathname.replace(/^\//, "") !== "learnsphere_identity_test") {
-  throw new Error("Prisma identity integration tests only permit the local learnsphere_identity_test database.");
-}
-
-const prisma = getPrismaClient(databaseUrl);
+const prisma = createPostgresTestPrisma("PG_IDENTITY_TEST_URL");
 const config = { sessionIdleTimeoutSeconds: 1800, sessionAbsoluteTimeoutSeconds: 7200, mfaEncryptionKey: Buffer.alloc(32, 17) } as AppConfig;
 const identity = new PrismaIdentityService(prisma, config);
 const createdEmails = new Set<string>();
@@ -37,7 +31,7 @@ test("Prisma identity registration, login, sessions, CSRF, MFA replay and recove
   assert.ok(user?.credential);
   assert.notEqual(user.credential.passwordHash, password);
   assert.equal(await prisma.user.count({ where: { emailNormalized: email } }), 1);
-  assert.deepEqual(await identity.currentUser(user.id), { id: user.id, email, displayName: "Identity Test", emailVerifiedAt: null, createdAt: user.createdAt });
+  assert.deepEqual(await identity.currentUser(user.id), { id: user.id, email, displayName: "Identity Test", emailVerifiedAt: null, createdAt: user.createdAt, platformPermissions: [] });
   await assert.rejects(identity.login({ email, password: "incorrect-long-password" }), PrismaInvalidCredentialsError);
 
   const firstLogin = await identity.login({ email, password });
@@ -79,4 +73,26 @@ test("concurrent normalized registrations preserve the unique account constraint
   const email = `identity-race-${randomUUID()}@example.test`; createdEmails.add(email);
   await Promise.all(Array.from({ length: 3 }, (_, index) => identity.register({ email: index ? email.toUpperCase() : email, displayName: `Race ${index}`, password: "correct-horse-battery-staple-long" })));
   assert.equal(await prisma.user.count({ where: { emailNormalized: email } }), 1);
+});
+
+test("password reset tokens expire and can only be consumed once", async () => {
+  const email = `identity-reset-${randomUUID()}@example.test`;
+  createdEmails.add(email);
+  await identity.register({ email, displayName: "Reset Test", password: "old-correct-horse-battery" });
+  const user = await prisma.user.findUniqueOrThrow({ where: { emailNormalized: email } });
+  const rawToken = `reset-${randomUUID()}`;
+  await prisma.passwordResetToken.create({
+    data: { userId: user.id, tokenHash: sha256(rawToken), expiresAt: new Date(Date.now() + 60_000) },
+  });
+
+  await identity.resetPasswordWithToken(rawToken, "new-correct-horse-battery");
+  await assert.rejects(identity.resetPasswordWithToken(rawToken, "another-correct-password"), /invalid or has expired/i);
+  await assert.rejects(identity.login({ email, password: "old-correct-horse-battery" }), PrismaInvalidCredentialsError);
+  assert.ok(await identity.login({ email, password: "new-correct-horse-battery" }));
+
+  const expiredToken = `expired-${randomUUID()}`;
+  await prisma.passwordResetToken.create({
+    data: { userId: user.id, tokenHash: sha256(expiredToken), expiresAt: new Date(Date.now() - 1_000) },
+  });
+  await assert.rejects(identity.resetPasswordWithToken(expiredToken, "expired-correct-password"), /invalid or has expired/i);
 });

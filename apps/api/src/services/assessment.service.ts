@@ -67,7 +67,7 @@ function studentAttemptDto(attempt: Record<string, any>, assessment: { resultVis
   return result;
 }
 async function requireEnrollment(courseId: Types.ObjectId, tenantId: Types.ObjectId, studentId: string, session?: mongoose.ClientSession) {
-  const enrollment = await EnrollmentModel.findOne({ courseId, tenantId, studentId: oid(studentId), status: "active" }).session(session ?? null);
+  const enrollment = await EnrollmentModel.findOne({ courseId, tenantId, studentId: oid(studentId), status: { $in: ["active", "completed"] } }).session(session ?? null);
   if (!enrollment) throw new AssessmentError(404, "NOT_FOUND");
   return enrollment;
 }
@@ -95,7 +95,7 @@ export async function updateAssessment(actorId: string, courseId: string, assess
   if (input.lessonId && !await LessonModel.exists({ _id: oid(input.lessonId), courseId: course._id, tenantId: course.tenantId })) throw new AssessmentError(404, "NOT_FOUND");
   const current = assessment.toObject();
   const merged: Record<string, any> = { ...current, ...input, sectionId: Object.hasOwn(input, "sectionId") ? input.sectionId : current.sectionId ? String(current.sectionId) : null, lessonId: Object.hasOwn(input, "lessonId") ? input.lessonId : current.lessonId ? String(current.lessonId) : null, availableFrom: input.availableFrom === undefined ? current.availableFrom?.toISOString() ?? null : input.availableFrom, availableUntil: input.availableUntil === undefined ? current.availableUntil?.toISOString() ?? null : input.availableUntil };
-  const parsed = assessmentInputSchema.safeParse(Object.fromEntries(["title", "description", "instructions", "type", "sectionId", "lessonId", "passingPercentage", "durationMinutes", "attemptLimit", "availableFrom", "availableUntil", "randomizeQuestions", "allowAnswerReview", "resultVisibility"].map((key) => [key, merged[key]])));
+  const parsed = assessmentInputSchema.safeParse(Object.fromEntries(["title", "description", "instructions", "type", "sectionId", "lessonId", "passingPercentage", "durationMinutes", "attemptLimit", "availableFrom", "availableUntil", "randomizeQuestions", "allowAnswerReview", "resultVisibility", "requiredForCompletion"].map((key) => [key, merged[key]])));
   if (!parsed.success) throw new AssessmentError(422, "INVALID_ASSESSMENT");
   Object.assign(assessment, parsed.data);
   await assessment.save();
@@ -163,7 +163,7 @@ export async function listStudentAssessments(studentId: string, courseId: string
   for (const assessment of assessments) {
     const [count, active] = await Promise.all([
       AssessmentAttemptModel.countDocuments({ assessmentId: assessment._id, studentId: oid(studentId) }),
-      AssessmentAttemptModel.findOne({ assessmentId: assessment._id, studentId: oid(studentId), state: "IN_PROGRESS" }).select("_id state expiresAt" ).lean(),
+      AssessmentAttemptModel.findOne({ assessmentId: assessment._id, studentId: oid(studentId), state: "IN_PROGRESS", $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] }).select("_id state expiresAt").lean(),
     ]);
     output.push({ ...assessmentDto(assessment), attemptCount: count, attemptsRemaining: Math.max(0, assessment.attemptLimit - count), activeAttemptId: active ? idString(active._id) : null, currentlyAvailable: isAvailable(assessment) });
   }
@@ -196,31 +196,38 @@ async function closeAttempt(attempt: any, automatic: boolean, totalMarks: number
   for (const question of questions) {
     let answer: any = answers.find((item) => item.questionId.equals(question._id));
     if (!answer) {
-      answer = await AssessmentAnswerModel.create({ tenantId: attempt.tenantId, courseId: attempt.courseId, assessmentId: attempt.assessmentId, attemptId: attempt._id, studentId: attempt.studentId, questionId: question._id, answer: null });
+      answer = await AssessmentAnswerModel.findOneAndUpdate(
+        { attemptId: attempt._id, questionId: question._id },
+        { $setOnInsert: { tenantId: attempt.tenantId, courseId: attempt.courseId, assessmentId: attempt.assessmentId, attemptId: attempt._id, studentId: attempt.studentId, questionId: question._id, answer: null } },
+        { upsert: true, new: true },
+      );
     }
-    if (question.autoGrade) {
+    if (question.autoGrade && question.correctAnswers?.length) {
       const score = equalAnswer(answer.answer, question.correctAnswers, question) ? question.marks : 0;
       autoScore += score;
       await AssessmentAnswerModel.updateOne({ _id: answer._id }, { $set: { marksAwarded: score } });
-    } else if (["long_answer", "assignment", "short_answer"].includes(question.type)) {
+    } else {
       needsReview = true;
     }
   }
   const now = new Date();
-  attempt.autoScore = autoScore;
-  attempt.state = automatic ? "AUTO_SUBMITTED" : "SUBMITTED";
-  attempt.submittedAt = now;
-  attempt.activeKey = undefined;
-  attempt.gradingStatus = needsReview ? "needs_review" : "finalized";
-  if (!needsReview) {
-    attempt.marksAwarded = autoScore;
-    attempt.percentage = totalMarks > 0 ? Math.round(autoScore / totalMarks * 10000) / 100 : 0;
-    attempt.passed = attempt.percentage >= passingPercentage;
-    attempt.state = "GRADED";
-    attempt.gradingStatus = "finalized";
-  }
-  await attempt.save();
-  return attempt;
+  const percentage = totalMarks > 0 ? Math.round(autoScore / totalMarks * 10000) / 100 : 0;
+  const passed = percentage >= passingPercentage;
+  const updated = await AssessmentAttemptModel.findOneAndUpdate(
+    { _id: attempt._id, state: "IN_PROGRESS" },
+    {
+      $set: {
+        autoScore,
+        state: needsReview ? (automatic ? "AUTO_SUBMITTED" : "SUBMITTED") : "GRADED",
+        submittedAt: now,
+        gradingStatus: needsReview ? "needs_review" : "finalized",
+        ...(needsReview ? {} : { marksAwarded: autoScore, percentage, passed }),
+      },
+      $unset: { activeKey: 1 },
+    },
+    { new: true },
+  );
+  return updated ?? attempt;
 }
 export async function startAttempt(studentId: string, courseId: string, assessmentId: string) {
   try {
@@ -259,7 +266,10 @@ export async function startAttempt(studentId: string, courseId: string, assessme
 }
 async function buildAttempt(studentId: string, courseId: string, assessmentId: string, attemptId: string) {
   const { assessment, attempt } = await studentAttempt(studentId, courseId, assessmentId, attemptId);
-  if (attempt.state === "IN_PROGRESS" && attempt.expiresAt && attempt.expiresAt <= new Date()) await closeAttempt(attempt, true, assessment.totalMarks, assessment.passingPercentage);
+  if (attempt.state === "IN_PROGRESS" && attempt.expiresAt && attempt.expiresAt <= new Date()) {
+    await closeAttempt(attempt, true, assessment.totalMarks, assessment.passingPercentage);
+    await recalculateCourseCompletion(studentId, courseId, `assessment:${attemptId}`);
+  }
   const fresh = await AssessmentAttemptModel.findById(attempt._id);
   const answerRows = await AssessmentAnswerModel.find({ attemptId: attempt._id }).lean();
   const reveal = assessment.allowAnswerReview && assessment.resultVisibility !== "instructor_only" && ["SUBMITTED", "AUTO_SUBMITTED", "GRADED", "EXPIRED"].includes(fresh!.state)
@@ -279,11 +289,22 @@ export async function getAttempt(studentId: string, courseId: string, assessment
 export async function saveAnswer(studentId: string, courseId: string, assessmentId: string, attemptId: string, questionId: string, input: { answer: string | string[] | null; markedForReview: boolean }) {
   const { assessment, attempt, course } = await studentAttempt(studentId, courseId, assessmentId, attemptId);
   if (attempt.state !== "IN_PROGRESS") throw new AssessmentError(409, "ATTEMPT_CLOSED");
-  if (attempt.expiresAt && attempt.expiresAt <= new Date()) { await closeAttempt(attempt, true, assessment.totalMarks, assessment.passingPercentage); throw new AssessmentError(409, "ATTEMPT_EXPIRED"); }
+  if (attempt.expiresAt && attempt.expiresAt <= new Date()) {
+    await closeAttempt(attempt, true, assessment.totalMarks, assessment.passingPercentage);
+    await recalculateCourseCompletion(studentId, courseId, `assessment:${attemptId}`);
+    throw new AssessmentError(409, "ATTEMPT_EXPIRED");
+  }
   if (!attempt.questionOrder.some((item) => item.equals(oid(questionId)))) throw new AssessmentError(404, "NOT_FOUND");
   const question = await AssessmentQuestionModel.findOne({ _id: oid(questionId), assessmentId: assessment._id }).select("type options").lean();
   if (!question) throw new AssessmentError(404, "NOT_FOUND");
-  if (Array.isArray(input.answer) && !["single_choice", "multiple_select"].includes(question.type)) throw new AssessmentError(422, "INVALID_ANSWER");
+  if (question.type === "multiple_select") {
+    if (input.answer !== null && !Array.isArray(input.answer)) throw new AssessmentError(422, "INVALID_ANSWER");
+  } else if (Array.isArray(input.answer)) {
+    throw new AssessmentError(422, "INVALID_ANSWER");
+  }
+  if (question.type === "true_false" && input.answer !== null && (typeof input.answer !== "string" || !["true", "false"].includes(input.answer))) {
+    throw new AssessmentError(422, "INVALID_ANSWER");
+  }
   const value = input.answer;
   const selected = Array.isArray(value) ? value : value === null ? [] : [value];
   if (selected.some((item) => typeof item !== "string" || item.length > 10000 || (question.options.length && !question.options.some((option: any) => option.id === item)))) throw new AssessmentError(422, "INVALID_ANSWER");

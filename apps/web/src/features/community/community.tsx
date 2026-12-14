@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useEffect, useRef } from "react";
 import { io } from "socket.io-client";
 import { useSearchParams } from "react-router-dom";
-import { useConversationMessagesQuery, useConversationsQuery, useCreateConversationMutation, useCreateSocialCommentMutation, useCreateSocialCommunityMutation, useCreateSocialPostMutation, useCurrentUserQuery, useDeleteSocialCommentMutation, useDeleteSocialPostMutation, useDeleteSocialMessageMutation, useJoinSocialCommunityMutation, useLazySocialFeedQuery, useMarkAllSocialNotificationsReadMutation, useMarkConversationReadMutation, useMarkSocialNotificationReadMutation, useSaveSocialNotificationPreferencesMutation, useSaveSocialProfileMutation, useSendSocialMessageMutation, useSocialCommentsQuery, useSocialCommunitiesQuery, useSocialFeedQuery, useSocialNotificationPreferencesQuery, useSocialNotificationsQuery, useSocialPeopleQuery, useSocialProfileQuery, useUpdateSocialCommentMutation, useUpdateSocialPostMutation, useUpdateSocialMessageMutation, useSocialConnectionRequestsQuery, useSocialConnectionsQuery, useRespondSocialConnectionMutation, useRemoveSocialConnectionMutation, useSocialCommunityMembersQuery, useSocialCommunityRequestsQuery, useRespondSocialMembershipMutation, useRemoveSocialCommunityMemberMutation, type SocialCommunity, type SocialMessage, type SocialPost } from "../../services/api";
+import { useConversationMessagesQuery, useConversationsQuery, useCreateConversationMutation, useCreateSocialCommentMutation, useCreateSocialCommunityMutation, useCreateSocialPostMutation, useCurrentUserQuery, useDeleteSocialCommentMutation, useDeleteSocialPostMutation, useDeleteSocialMessageMutation, useJoinSocialCommunityMutation, useLazySocialFeedQuery, useMarkAllSocialNotificationsReadMutation, useMarkConversationReadMutation, useMarkSocialNotificationReadMutation, useSaveSocialNotificationPreferencesMutation, useSaveSocialProfileMutation, useSendSocialMessageMutation, useSocialCommentsQuery, useSocialCommunitiesQuery, useSocialFeedQuery, useSocialNotificationPreferencesQuery, useSocialNotificationsQuery, useSocialPeopleQuery, useSocialProfileQuery, useUpdateSocialCommentMutation, useUpdateSocialPostMutation, useUpdateSocialMessageMutation, useSocialConnectionRequestsQuery, useSocialConnectionsQuery, useRespondSocialConnectionMutation, useRemoveSocialConnectionMutation, useSendSocialConnectionRequestMutation, useSocialCommunityMembersQuery, useSocialCommunityRequestsQuery, useRespondSocialMembershipMutation, useRemoveSocialCommunityMemberMutation, type SocialCommunity, type SocialMessage, type SocialPost } from "../../services/api";
 function errorText(error: unknown) { return error && typeof error === "object" && "data" in error ? String((error as { data?: { error?: { message?: string } } }).data?.error?.message ?? "Please retry.") : "Please retry."; }
 function isNotFound(error: unknown) { return Boolean(error && typeof error === "object" && "data" in error && (error as { data?: { error?: { code?: string } } }).data?.error?.code === "NOT_FOUND"); }
 export function CommunityPage() {
@@ -28,11 +28,22 @@ export function CommunityPage() {
 }
 
 function ConnectionsPanel({ onNotice }: { onNotice: (message: string) => void }) {
+  const currentUser = useCurrentUserQuery();
   const incoming = useSocialConnectionRequestsQuery();
   const outgoing = useSocialConnectionsQuery();
+  const [search, setSearch] = useState("");
+  const people = useSocialPeopleQuery(search);
+  const [sendConnection, sendState] = useSendSocialConnectionRequestMutation();
   const [respond, responseState] = useRespondSocialConnectionMutation();
   const [remove, removeState] = useRemoveSocialConnectionMutation();
   const [error, setError] = useState("");
+  const sendRequest = async (userId: string) => {
+    try {
+      const result = await sendConnection(userId).unwrap();
+      onNotice(result.data.status === "accepted" ? "Connection accepted." : "Connection request sent.");
+      setError("");
+    } catch (failure) { setError(errorText(failure)); }
+  };
   const actOnRequest = async (requestId: string, action: "accept" | "reject") => {
     try { await respond({ requestId, action }).unwrap(); onNotice(action === "accept" ? "Connection accepted." : "Connection request rejected."); setError(""); }
     catch (failure) { setError(errorText(failure)); }
@@ -41,8 +52,23 @@ function ConnectionsPanel({ onNotice }: { onNotice: (message: string) => void })
     try { await remove(id).unwrap(); onNotice(`${label} removed.`); setError(""); }
     catch (failure) { setError(errorText(failure)); }
   };
+  const selfId = currentUser.data?.data.user.id;
+  const connectedIds = new Set((outgoing.data?.data.connections ?? []).map((item) => item.user.id));
+  const pendingIds = new Set([
+    ...(outgoing.data?.data.outgoing ?? []).map((item) => item.user.id),
+    ...(incoming.data?.data ?? []).map((item) => item.user.id),
+  ]);
   return <section className="community-grid">
     {error && <p className="inline-error" role="alert">{error}</p>}
+    <div className="community-card">
+      <h2>Find people</h2>
+      <label>Search learners &amp; instructors<input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by name" maxLength={100} /></label>
+      {people.isLoading ? <p>Searching people…</p> : people.isError ? <p role="alert">People could not be loaded.</p> : (people.data?.data ?? []).filter((person) => person.id !== selfId).length ? (people.data?.data ?? []).filter((person) => person.id !== selfId).map((person) => {
+        const isConnected = connectedIds.has(person.id);
+        const isPending = pendingIds.has(person.id);
+        return <div className="group-row" key={person.id}><strong>{person.displayName}</strong>{isConnected ? <span className="muted">Connected</span> : isPending ? <span className="muted">Pending</span> : <button className="button secondary" disabled={sendState.isLoading} onClick={() => void sendRequest(person.id)}>Connect</button>}</div>;
+      }) : <p className="muted">No people matched your search.</p>}
+    </div>
     <div className="community-card"><h2>Incoming requests</h2>{incoming.isLoading ? <p>Loading requests…</p> : incoming.isError ? <p role="alert">Requests could not be loaded. <button className="button secondary" onClick={() => void incoming.refetch()}>Retry</button></p> : incoming.data?.data.length ? incoming.data.data.map((request) => <div className="group-row" key={request.id}><strong>{request.user.displayName}</strong><div className="community-actions"><button className="button primary" disabled={responseState.isLoading} onClick={() => void actOnRequest(request.id, "accept")}>Accept</button><button className="button secondary" disabled={responseState.isLoading} onClick={() => void actOnRequest(request.id, "reject")}>Reject</button></div></div>) : <p className="muted">No incoming connection requests.</p>}</div>
     <div className="community-card"><h2>Sent requests</h2>{outgoing.isLoading ? <p>Loading requests…</p> : outgoing.isError ? <p role="alert">Sent requests could not be loaded. <button className="button secondary" onClick={() => void outgoing.refetch()}>Retry</button></p> : outgoing.data?.data.outgoing.length ? outgoing.data.data.outgoing.map((request) => <div className="group-row" key={request.id}><strong>{request.user.displayName}</strong><small>Pending</small><button className="button secondary" disabled={removeState.isLoading} onClick={() => void removeConnection(request.id, "Request")}>Cancel request</button></div>) : <p className="muted">No pending sent requests.</p>}</div>
     <div className="community-card"><h2>Connections</h2>{outgoing.isLoading ? <p>Loading connections…</p> : outgoing.isError ? <p role="alert">Connections could not be loaded. <button className="button secondary" onClick={() => void outgoing.refetch()}>Retry</button></p> : outgoing.data?.data.connections.length ? outgoing.data.data.connections.map((connection) => <div className="group-row" key={connection.id}><strong>{connection.user.displayName}</strong><button className="button secondary" disabled={removeState.isLoading} onClick={() => void removeConnection(connection.id, "Connection")}>Remove</button></div>) : <p className="muted">No connections yet.</p>}</div>
