@@ -68,10 +68,10 @@ jobs:
             docker logs learnsphere-mongo >&2 || true
             exit 1
           fi
-      - name: Run isolated identity integration suite
+      - name: Run isolated MongoDB integration suites
         env:
           LMS_INTEGRATION_MONGODB_URI: mongodb://127.0.0.1:27017/learnsphere_phase2_test?replicaSet=rs0
-        run: npm run test:integration
+        run: npm run test:integration:mongo
       - name: Capture MongoDB diagnostics on failure
         if: failure()
         run: |
