@@ -1,4 +1,17 @@
 import { createApi, fetchBaseQuery, type BaseQueryApi, type BaseQueryFn, type FetchArgs, type FetchBaseQueryError } from "@reduxjs/toolkit/query/react";
+import {
+  type CourseDto as Course,
+  type CoursePricingDto,
+  type CourseSectionDto as Section,
+  type EnrollmentDto as Enrollment,
+  type LessonContentData,
+  type LessonContentType,
+  type LessonInputDto as LessonInput,
+  type LessonMetadataDto as LessonMetadata,
+  type ManagedLessonDto as ManagedLesson,
+  type OrganizationSummaryDto as Organization,
+  type UserDto as User,
+} from "@lms/shared";
 import { sessionExpired, sessionRestored } from "../features/auth/sessionSlice";
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:4000/api/v1";
@@ -13,8 +26,8 @@ export function createSessionAwareBaseQuery(rawQuery: BaseQueryFn<string | Fetch
   return async (args, api, extraOptions) => {
     const request = typeof args === "string" ? { url: args } : args;
     const method = (request.method ?? "GET").toUpperCase();
-    const skipCsrf = request.url === "/auth/login" || request.url === "/auth/register" || request.url === "/auth/recovery";
-    const skipSessionExpiry = request.url === "/auth/login" || request.url === "/auth/register" || request.url === "/auth/recovery";
+    const skipCsrf = request.url === "/auth/login" || request.url === "/auth/register" || request.url === "/auth/recovery" || request.url === "/auth/recovery/confirm";
+    const skipSessionExpiry = request.url === "/auth/login" || request.url === "/auth/register" || request.url === "/auth/recovery" || request.url === "/auth/recovery/confirm";
     if (["GET", "HEAD", "OPTIONS"].includes(method) || skipCsrf) return inspect(await rawQuery(args, api, extraOptions), api, skipSessionExpiry, request.url === "/auth/login");
     const csrfResponse = await rawQuery({ url: "/auth/csrf", method: "GET" }, api, extraOptions);
     if (csrfResponse.error) return inspect(csrfResponse, api, false);
@@ -32,32 +45,11 @@ const baseQueryWithCsrf = createSessionAwareBaseQuery(rawBaseQuery, (baseQueryAp
   baseQueryApi.dispatch(resetApiCache());
 }, (baseQueryApi) => { baseQueryApi.dispatch(sessionRestored()); });
 
-export interface Course {
-  id: string; tenantId: string; ownerId: string; title: string; slug: string; shortDescription: string; description: string;
-  learningObjectives: string[]; prerequisites: string[]; category: string; difficulty: "beginner" | "intermediate" | "advanced";
-  language: string; thumbnailReference?: string; status: "draft" | "published" | "archived"; publishedAt?: string;
-  estimatedDurationMinutes: number; tags: string[]; sections?: Section[]; createdAt: string; updatedAt: string; organizationName?: string; subcategory?: string;
-  pricing?: { mode: "FREE" | "PAID"; pricePaise: number; originalPricePaise?: number | null; offerStartsAt?: string | null; offerEndsAt?: string | null; currentPricePaise?: number; currency?: string; onOffer?: boolean; refundWindowDays?: number; available?: boolean };
-}
-export interface Section { id: string; title: string; description: string; position: number; status: "draft" | "published" }
-export type LessonContentData =
-  | { type: "text"; blocks: ({ type: "heading"; level: 2 | 3; text: string } | { type: "paragraph"; text: string } | { type: "bulleted_list" | "numbered_list"; items: string[] } | { type: "code"; language: string; code: string } | { type: "link"; title: string; url: string })[] }
-  | { type: "video"; source: "external"; title: string; url: string; durationSeconds: number }
-  | { type: "video"; source: "asset"; assetId: string; durationSeconds: number }
-  | { type: "document"; assetId: string; fileName: string; mimeType: "application/pdf"; sizeBytes: number }
-  | { type: "resource"; files: { assetId: string; title: string; description: string; fileName: string; mimeType: string; sizeBytes: number }[] }
-  | { type: "external_link"; title: string; description: string; url: string };
-export type LessonContentType = "text" | "video" | "document" | "resource" | "external_link" | "external_video" | "resources";
-export interface LessonMetadata { id: string; sectionId?: string | null; title: string; description: string; contentType: LessonContentType; estimatedDurationMinutes: number; position: number; progress?: { isComplete: boolean; completedAt: string | null; lastAccessedAt: string | null; videoProgress?: { watchedSeconds: number; lastPositionSeconds: number; lastHeartbeatAt?: string } | null } }
-export interface LessonInput { title: string; description: string; contentType: LessonContentType; contentData?: LessonContentData; content?: string; externalUrl?: string; resourceLinks: { title: string; url: string }[]; estimatedDurationMinutes: number; sectionId?: string | null }
-export type ManagedLesson = LessonInput & { id: string; sectionId?: string | null; position: number; status: "draft" | "published" };
-export interface CourseInput { title: string; slug: string; shortDescription: string; description: string; learningObjectives: string[]; prerequisites: string[]; category: string; subcategory?: string; difficulty: Course["difficulty"]; language: string; thumbnailReference?: string; estimatedDurationMinutes: number; tags: string[]; pricing?: { mode: "FREE" | "PAID"; pricePaise: number; originalPricePaise?: number | null; offerStartsAt?: string | null; offerEndsAt?: string | null; refundWindowDays?: number; available?: boolean } }
+export type { Course, CoursePricingDto, Section, LessonContentData, LessonContentType, LessonMetadata, LessonInput, ManagedLesson };
+export interface CourseInput { title: string; slug: string; shortDescription: string; description: string; learningObjectives: string[]; prerequisites: string[]; category: string; subcategory?: string; difficulty: Course["difficulty"]; language: string; thumbnailReference?: string; estimatedDurationMinutes: number; tags: string[]; pricing?: CoursePricingDto }
 export interface MediaUploadGrant { intentId: string; uploadUrl: string; expiresAt: string; maxSizeBytes: number }
 interface Envelope<T> { data: T }
 interface CoursePage { items: Course[]; nextCursor: string | null; hasMore: boolean; page?: number; pages?: number; total?: number }
-interface Enrollment { id: string; status: "active" | "completed"; progress: { completedLessons: number; totalLessons: number; percent: number }; startedAt?: string; completedAt?: string | null }
-interface Organization { id: string; name: string; kind: string; slug: string; roles: string[]; joinedAt?: string | null }
-interface User { id: string; email: string; displayName: string; emailVerifiedAt?: string | null }
 
 export const api = createApi({
   reducerPath: "api",
@@ -89,6 +81,7 @@ export const api = createApi({
     socialPeople: build.query<Envelope<{ id: string; displayName: string }[]>, string>({ query: (q) => ({ url: "/social/people", params: { q } }) }),
     socialConnectionRequests: build.query<Envelope<SocialConnectionRequest[]>, void>({ query: () => "/social/connection-requests", providesTags: ["Social"] }),
     socialConnections: build.query<Envelope<{ outgoing: SocialConnectionRequest[]; connections: SocialConnectionRequest[] }>, void>({ query: () => "/social/connections", providesTags: ["Social"] }),
+    sendSocialConnectionRequest: build.mutation<Envelope<{ id: string; status: "pending" | "accepted" }>, string>({ query: (userId) => ({ url: `/social/users/${userId}/connections`, method: "POST" }), invalidatesTags: ["Social"] }),
     respondSocialConnection: build.mutation<Envelope<{ status: "accepted" | "rejected" }>, { requestId: string; action: "accept" | "reject" }>({ query: ({ requestId, action }) => ({ url: `/social/connection-requests/${requestId}/respond`, method: "POST", body: { action } }), invalidatesTags: ["Social"] }),
     removeSocialConnection: build.mutation<void, string>({ query: (requestId) => ({ url: `/social/connection-requests/${requestId}`, method: "DELETE" }), invalidatesTags: ["Social"] }),
     conversations: build.query<Envelope<SocialConversation[]>, void>({ query: () => "/conversations", providesTags: ["Social"] }),
@@ -115,8 +108,22 @@ export const api = createApi({
     register: build.mutation<Envelope<{ message: string }>, { email: string; displayName: string; password: string }>({
       query: (body) => ({ url: "/auth/register", method: "POST", body }),
     }),
-    requestAccountRecovery: build.mutation<Envelope<never>, { email: string }>({
+    requestAccountRecovery: build.mutation<Envelope<{ message: string }>, { email: string }>({
       query: (body) => ({ url: "/auth/recovery", method: "POST", body }),
+    }),
+    confirmAccountRecovery: build.mutation<Envelope<{ reset: boolean }>, { token: string; password: string }>({
+      query: (body) => ({ url: "/auth/recovery/confirm", method: "POST", body }),
+    }),
+    mfaStatus: build.query<Envelope<{ enabled: boolean }>, void>({ query: () => "/auth/mfa/totp", providesTags: ["Session"] }),
+    beginMfaSetup: build.mutation<Envelope<{ secret: string; otpauthUri: string }>, void>({
+      query: () => ({ url: "/auth/mfa/totp/setup", method: "POST" }),
+    }),
+    confirmMfaSetup: build.mutation<Envelope<{ enabled: true; recoveryCodes: string[] }>, { code: string }>({
+      query: (body) => ({ url: "/auth/mfa/totp/confirm", method: "POST", body }),
+      invalidatesTags: ["Session"],
+    }),
+    rotateSession: build.mutation<void, void>({
+      query: () => ({ url: "/auth/session/rotate", method: "POST" }),
     }),
     logout: build.mutation<void, void>({
       query: () => ({ url: "/auth/logout", method: "POST" }),
@@ -219,10 +226,10 @@ export const api = createApi({
 resetApiCache = api.util.resetApiState;
 
 export const {
-  useSocialFeedQuery, useLazySocialFeedQuery, useSocialProfileQuery, useSaveSocialProfileMutation, useCreateSocialPostMutation, useUpdateSocialPostMutation, useDeleteSocialPostMutation, useSocialCommentsQuery, useCreateSocialCommentMutation, useUpdateSocialCommentMutation, useDeleteSocialCommentMutation, useSocialCommunitiesQuery, useCreateSocialCommunityMutation, useJoinSocialCommunityMutation, useSocialCommunityMembersQuery, useSocialCommunityRequestsQuery, useRespondSocialMembershipMutation, useRemoveSocialCommunityMemberMutation, useSocialNotificationsQuery, useMarkSocialNotificationReadMutation, useMarkAllSocialNotificationsReadMutation, useSocialNotificationPreferencesQuery, useSaveSocialNotificationPreferencesMutation, useSocialPeopleQuery, useSocialConnectionRequestsQuery, useSocialConnectionsQuery, useRespondSocialConnectionMutation, useRemoveSocialConnectionMutation, useConversationsQuery, useConversationMessagesQuery, useCreateConversationMutation, useSendSocialMessageMutation, useUpdateSocialMessageMutation, useDeleteSocialMessageMutation, useMarkConversationReadMutation,
+  useSocialFeedQuery, useLazySocialFeedQuery, useSocialProfileQuery, useSaveSocialProfileMutation, useCreateSocialPostMutation, useUpdateSocialPostMutation, useDeleteSocialPostMutation, useSocialCommentsQuery, useCreateSocialCommentMutation, useUpdateSocialCommentMutation, useDeleteSocialCommentMutation, useSocialCommunitiesQuery, useCreateSocialCommunityMutation, useJoinSocialCommunityMutation, useSocialCommunityMembersQuery, useSocialCommunityRequestsQuery, useRespondSocialMembershipMutation, useRemoveSocialCommunityMemberMutation, useSocialNotificationsQuery, useMarkSocialNotificationReadMutation, useMarkAllSocialNotificationsReadMutation, useSocialNotificationPreferencesQuery, useSaveSocialNotificationPreferencesMutation, useSocialPeopleQuery, useSocialConnectionRequestsQuery, useSocialConnectionsQuery, useSendSocialConnectionRequestMutation, useRespondSocialConnectionMutation, useRemoveSocialConnectionMutation, useConversationsQuery, useConversationMessagesQuery, useCreateConversationMutation, useSendSocialMessageMutation, useUpdateSocialMessageMutation, useDeleteSocialMessageMutation, useMarkConversationReadMutation,
   useCareerProfileQuery, useSaveCareerProfileMutation, useJobSearchQuery, useLazyJobSearchQuery, useJobListingQuery, useSavedJobsQuery, useSaveJobMutation, useUnsaveJobMutation, useApplyToJobMutation, useMyApplicationsQuery, useWithdrawApplicationMutation, useApplicationEventsQuery, useCandidateInterviewsQuery,
   useCompanyRecruitmentProfileQuery, useSaveCompanyRecruitmentProfileMutation, useRecruiterListingsQuery, useCreateRecruiterListingMutation, useUpdateRecruiterListingMutation, useDuplicateRecruiterListingMutation, useDeleteRecruiterListingMutation, useRecruiterListingActionMutation, useRecruiterApplicationsQuery, useUpdateRecruiterApplicationMutation, useRecruiterNotesQuery, useAddRecruiterNoteMutation, useCreateJobInterviewMutation, useRecruiterInterviewsQuery, useUpdateRecruiterInterviewMutation, usePendingJobModerationQuery, useModerateJobMutation,
-  useCurrentUserQuery, useLoginMutation, useRegisterMutation, useRequestAccountRecoveryMutation, useLogoutMutation, useMyOrganizationsQuery, useDiscoverCoursesQuery, usePublishedCourseQuery, useManagedCoursesQuery, useManagedCourseQuery,
+  useCurrentUserQuery, useLoginMutation, useRegisterMutation, useRequestAccountRecoveryMutation, useConfirmAccountRecoveryMutation, useMfaStatusQuery, useBeginMfaSetupMutation, useConfirmMfaSetupMutation, useRotateSessionMutation, useLogoutMutation, useMyOrganizationsQuery, useDiscoverCoursesQuery, usePublishedCourseQuery, useManagedCoursesQuery, useManagedCourseQuery,
   useCartQuery, useAddCartItemMutation, useRemoveCartItemMutation, useCouponQuoteMutation, useCreateCheckoutOrderMutation, useVerifyCheckoutMutation, usePurchaseHistoryQuery, useRequestRefundMutation, useInstructorRevenueQuery,
   useCreateCourseMutation, useUpdateCourseMutation, usePublishCourseMutation, useArchiveCourseMutation, useManagedLessonsQuery, useCreateLessonMutation,
   useUpdateLessonMutation, useDeleteLessonMutation, useReorderLessonsMutation, useCreateSectionMutation, useUpdateSectionMutation, useDeleteSectionMutation, useReorderSectionsMutation, useMoveLessonMutation, useEnrollMutation, useMyEnrollmentsQuery, useMyEnrollmentQuery,

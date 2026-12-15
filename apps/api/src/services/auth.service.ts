@@ -1,16 +1,22 @@
 import { randomBytes } from "node:crypto";
 import mongoose, { Types } from "mongoose";
 import { AuthSessionModel } from "../models/auth-session.model.js";
+import { PasswordResetTokenModel } from "../models/password-reset-token.model.js";
 import { UserCredentialModel } from "../models/user-credential.model.js";
+import { PlatformGrantModel } from "../models/platform-grant.model.js";
+import { activePlatformGrantFilter } from "./platform-authorization.service.js";
 import { findActivePlatformGrant } from "./platform-authorization.service.js";
 import { UserModel } from "../models/user.model.js";
 import type { AppConfig } from "../config/env.js";
+import { warnEmailProviderUnconfigured, type EmailProvider } from "./email.service.js";
 import { consumeRecoveryCode, createRecoveryCodes, decryptTotpSecret, encryptTotpSecret, generateTotpSecret, validTotpStep } from "./mfa.service.js";
 import { hashPassword, verifyPassword } from "./password.service.js";
 import { createSession, sha256 } from "./session.service.js";
 
 const DUMMY_HASH = hashPassword(randomBytes(32).toString("hex"));
+const PASSWORD_RESET_TTL_MINUTES = 30;
 export class InvalidCredentialsError extends Error {}
+export class InvalidRecoveryTokenError extends Error {}
 
 export async function register(input: { email: string; displayName: string; password: string }): Promise<void> {
   const emailNormalized = input.email.trim().toLowerCase();
@@ -90,9 +96,87 @@ export async function confirmTotpSetup(userId: string, sessionId: string, code: 
 }
 
 export async function getCurrentUser(userId: string) {
-  const user = await UserModel.findOne({ _id: new Types.ObjectId(userId), status: "active" }).select("emailNormalized displayName emailVerifiedAt createdAt").lean();
+  const now = new Date();
+  const [user, grant] = await Promise.all([
+    UserModel.findOne({ _id: new Types.ObjectId(userId), status: "active" }).select("emailNormalized displayName emailVerifiedAt createdAt").lean(),
+    PlatformGrantModel.findOne(activePlatformGrantFilter(userId, now)).select("permissions").lean(),
+  ]);
   if (!user) return undefined;
-  return { id: user._id.toString(), email: user.emailNormalized, displayName: user.displayName, emailVerifiedAt: user.emailVerifiedAt ?? null, createdAt: user.createdAt };
+  return {
+    id: user._id.toString(),
+    email: user.emailNormalized,
+    displayName: user.displayName,
+    emailVerifiedAt: user.emailVerifiedAt ?? null,
+    createdAt: user.createdAt,
+    platformPermissions: grant?.permissions ?? [],
+  };
+}
+
+export async function requestPasswordRecovery(
+  email: string,
+  config: Pick<AppConfig, "webOrigin">,
+  emailProvider: EmailProvider,
+): Promise<void> {
+  if (!emailProvider.isConfigured) {
+    warnEmailProviderUnconfigured();
+    return;
+  }
+  const emailNormalized = email.trim().toLowerCase();
+  const user = await UserModel.findOne({ emailNormalized, status: "active" }).select("_id emailNormalized").lean();
+  if (!user) return;
+
+  const rawToken = randomBytes(32).toString("base64url");
+  const expiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_MINUTES * 60 * 1000);
+  await PasswordResetTokenModel.create({
+    userId: user._id,
+    tokenHash: sha256(rawToken),
+    expiresAt,
+  });
+
+  const resetUrl = `${config.webOrigin}/reset-password?token=${encodeURIComponent(rawToken)}`;
+  try {
+    await emailProvider.sendPasswordResetEmail({
+      to: user.emailNormalized,
+      resetUrl,
+      expiresInMinutes: PASSWORD_RESET_TTL_MINUTES,
+    });
+  } catch (error) {
+    const code = error instanceof Error ? error.name : "EMAIL_DELIVERY_FAILED";
+    console.error(JSON.stringify({ level: "error", event: "auth.recovery_email_failed", code }));
+  }
+}
+
+export async function resetPasswordWithToken(rawToken: string, newPassword: string): Promise<void> {
+  const tokenHash = sha256(rawToken.trim());
+  const now = new Date();
+  const passwordHash = await hashPassword(newPassword);
+
+  await mongoose.connection.transaction(async (transaction) => {
+    const tokenDoc = await PasswordResetTokenModel.findOneAndUpdate(
+      { tokenHash, usedAt: null, expiresAt: { $gt: now } },
+      { $set: { usedAt: now } },
+      { new: true, session: transaction },
+    );
+    if (!tokenDoc) throw new InvalidRecoveryTokenError();
+
+    const credentialResult = await UserCredentialModel.updateOne(
+      { userId: tokenDoc.userId },
+      { $set: { passwordHash } },
+      { session: transaction },
+    );
+    if (credentialResult.matchedCount !== 1) throw new InvalidRecoveryTokenError();
+
+    await PasswordResetTokenModel.updateMany(
+      { userId: tokenDoc.userId, usedAt: null },
+      { $set: { usedAt: now } },
+      { session: transaction },
+    );
+    await AuthSessionModel.updateMany(
+      { userId: tokenDoc.userId, revokedAt: null },
+      { $set: { revokedAt: now } },
+      { session: transaction },
+    );
+  });
 }
 
 function isDuplicateKey(error: unknown): boolean {

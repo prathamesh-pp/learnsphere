@@ -16,19 +16,22 @@ jobs:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
+          POSTGRES_USER: learnsphere_test
+          # Trust is limited to this disposable, job-scoped PostgreSQL service.
+          POSTGRES_HOST_AUTH_METHOD: trust
           POSTGRES_DB: learnsphere_identity_test
         ports:
-          - 5432:5432
+          - 5433:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d learnsphere_identity_test"
+          --health-cmd "pg_isready -U learnsphere_test -d learnsphere_identity_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 12
     env:
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/learnsphere_identity_test?schema=public
-      PG_IDENTITY_TEST_URL: postgresql://postgres:postgres@localhost:5432/learnsphere_identity_test?schema=public
+      DATABASE_URL: postgresql://learnsphere_test@127.0.0.1:5433/learnsphere_identity_test?schema=public
+      PG_IDENTITY_TEST_URL: postgresql://learnsphere_test@127.0.0.1:5433/learnsphere_identity_test?schema=public
+      PG_ORGANIZATION_TEST_URL: postgresql://learnsphere_test@127.0.0.1:5433/learnsphere_identity_test?schema=public
+      PG_COURSE_TEST_URL: postgresql://learnsphere_test@127.0.0.1:5433/learnsphere_identity_test?schema=public
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -36,10 +39,9 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run db:generate
       - run: npm exec --workspace @lms/api prisma -- validate --schema prisma/schema.prisma
       - run: npm run db:deploy
-      - run: npm run test:integration:postgres
+      - run: npm run test:integration:postgres:all
       - run: npm run typecheck
       - run: npm run test --workspace @lms/api
       - run: npm run test --workspace @lms/web

@@ -349,16 +349,28 @@ export async function listManagedLessons(actorId: string, courseId: string) {
   return lessons.map((lesson) => ({ ...lesson, id: lesson._id.toString(), _id: undefined }));
 }
 
+async function syncEnrollmentLessonTotals(session: mongoose.ClientSession, tenantId: Types.ObjectId, courseId: Types.ObjectId) {
+  const enrollments = await EnrollmentModel.find({ tenantId, courseId }).session(session);
+  const totalLessons = await LessonModel.countDocuments({ tenantId, courseId, status: "published" }).session(session);
+  for (const enrollment of enrollments) {
+    const completedLessons = await LessonProgressModel.countDocuments({ tenantId, courseId, enrollmentId: enrollment._id, studentId: enrollment.studentId, isComplete: true }).session(session);
+    enrollment.progress = { completedLessons, totalLessons, percent: totalLessons ? Math.floor(completedLessons * 100 / totalLessons) : 0 };
+    await enrollment.save({ session });
+  }
+}
+
 export async function createLesson(actorId: string, courseId: string, input: Record<string, unknown> & { sectionId?: string | null }, requestId: string) {
   const actor = id(actorId);
   return mongoose.connection.transaction(async (session) => {
     const { course, tenantId } = await managedCourse(courseId, actorId, session);
-    await lockCourse(session, { _id: course._id, tenantId }, ["draft"]);
+    await lockCourse(session, { _id: course._id, tenantId }, ["draft", "published"]);
     if (input.sectionId && !course.sections.id(id(input.sectionId))) throw new CourseError(404, "NOT_FOUND");
     const position = await LessonModel.countDocuments({ tenantId, courseId: course._id }).session(session);
     if (position >= 200) throw new CourseError(409, "LESSON_LIMIT");
-    const [lesson] = await LessonModel.create([{ ...input, sectionId: input.sectionId ? id(input.sectionId) : null, tenantId, courseId: course._id, position, status: "draft" }], { session });
+    const lessonStatus = course.status === "published" ? "published" : "draft";
+    const [lesson] = await LessonModel.create([{ ...input, sectionId: input.sectionId ? id(input.sectionId) : null, tenantId, courseId: course._id, position, status: lessonStatus }], { session });
     if (!lesson) throw new Error("Lesson was not created.");
+    if (lessonStatus === "published") await syncEnrollmentLessonTotals(session, tenantId, course._id);
     await recalculateCourseDuration(course, tenantId, session);
     await AuditEventModel.create([audit(tenantId, actor, "course.lesson.created", "lesson", lesson.id, requestId, { courseId: course.id })], { session });
     return lesson.toObject();
@@ -369,8 +381,8 @@ export async function updateLesson(actorId: string, courseId: string, lessonId: 
   const actor = id(actorId); const lessonObjectId = id(lessonId);
   return mongoose.connection.transaction(async (session) => {
     const { course, tenantId } = await managedCourse(courseId, actorId, session);
-    await lockCourse(session, { _id: course._id, tenantId }, ["draft"]);
-    const lesson = await LessonModel.findOne({ _id: lessonObjectId, tenantId, courseId: course._id, status: "draft" }).session(session);
+    await lockCourse(session, { _id: course._id, tenantId }, ["draft", "published"]);
+    const lesson = await LessonModel.findOne({ _id: lessonObjectId, tenantId, courseId: course._id, status: { $in: ["draft", "published"] } }).session(session);
     if (!lesson) throw new CourseError(404, "NOT_FOUND");
     Object.assign(lesson, input); await lesson.save({ session });
     await recalculateCourseDuration(course, tenantId, session);
@@ -384,9 +396,13 @@ export async function deleteLesson(actorId: string, courseId: string, lessonId: 
   let mediaToDelete: { _id: Types.ObjectId; publicId: string; resourceType: "video" | "raw"; tenantId: Types.ObjectId }[] = [];
   await mongoose.connection.transaction(async (session) => {
     const { course, tenantId } = await managedCourse(courseId, actorId, session);
-    await lockCourse(session, { _id: course._id, tenantId }, ["draft"]);
-    const lesson = await LessonModel.findOne({ _id: lessonObjectId, tenantId, courseId: course._id, status: "draft" }).session(session);
+    await lockCourse(session, { _id: course._id, tenantId }, ["draft", "published"]);
+    const lesson = await LessonModel.findOne({ _id: lessonObjectId, tenantId, courseId: course._id, status: { $in: ["draft", "published"] } }).session(session);
     if (!lesson) throw new CourseError(404, "NOT_FOUND");
+    if (course.status === "published" && lesson.status === "published") {
+      const publishedCount = await LessonModel.countDocuments({ tenantId, courseId: course._id, status: "published" }).session(session);
+      if (publishedCount <= 1) throw new CourseError(409, "COURSE_REQUIRES_PUBLISHED_LESSON");
+    }
     mediaToDelete = await MediaAssetModel.find({ tenantId, courseId: course._id, lessonId: lesson._id, state: "ready" }).session(session).lean();
     if (mediaToDelete.length) {
       await MediaAssetModel.updateMany({ tenantId, courseId: course._id, lessonId: lesson._id, state: "ready" }, { $set: { state: "deletion_requested", deletionRequestedAt: new Date() } }, { session });
@@ -394,13 +410,7 @@ export async function deleteLesson(actorId: string, courseId: string, lessonId: 
     }
     await LessonModel.deleteOne({ _id: lesson._id, tenantId, courseId: course._id }, { session });
     await LessonProgressModel.deleteMany({ tenantId, courseId: course._id, lessonId: lesson._id }, { session });
-    const enrollments = await EnrollmentModel.find({ tenantId, courseId: course._id }).session(session);
-    const totalLessons = await LessonModel.countDocuments({ tenantId, courseId: course._id, status: "published" }).session(session);
-    for (const enrollment of enrollments) {
-      const completedLessons = await LessonProgressModel.countDocuments({ tenantId, courseId: course._id, enrollmentId: enrollment._id, studentId: enrollment.studentId, isComplete: true }).session(session);
-      enrollment.progress = { completedLessons, totalLessons, percent: totalLessons ? Math.floor(completedLessons * 100 / totalLessons) : 0 };
-      await enrollment.save({ session });
-    }
+    await syncEnrollmentLessonTotals(session, tenantId, course._id);
     await compactLessonOrder(session, tenantId, course._id);
     await recalculateCourseDuration(course, tenantId, session);
     await AuditEventModel.create([audit(tenantId, actor, "course.lesson.deleted", "lesson", lesson.id, requestId, { courseId: course.id })], { session });
@@ -420,9 +430,9 @@ export async function createSection(actorId: string, courseId: string, input: { 
   const actor = id(actorId);
   return mongoose.connection.transaction(async (session) => {
     const { course, tenantId } = await managedCourse(courseId, actorId, session);
-    await lockCourse(session, { _id: course._id, tenantId }, ["draft"]);
+    await lockCourse(session, { _id: course._id, tenantId }, ["draft", "published"]);
     if (course.sections.length >= 100) throw new CourseError(409, "SECTION_LIMIT");
-    const section = course.sections.create({ ...input, position: course.sections.length, status: "draft" });
+    const section = course.sections.create({ ...input, position: course.sections.length, status: course.status === "published" ? "published" : "draft" });
     course.sections.push(section); await course.save({ session });
     await AuditEventModel.create([audit(tenantId, actor, "course.section.created", "section", section.id, requestId, { courseId: course.id })], { session });
     return { ...section.toObject(), id: section.id };
@@ -433,7 +443,7 @@ export async function updateSection(actorId: string, courseId: string, sectionId
   const actor = id(actorId); const sectionObjectId = id(sectionId);
   return mongoose.connection.transaction(async (session) => {
     const { course, tenantId } = await managedCourse(courseId, actorId, session);
-    await lockCourse(session, { _id: course._id, tenantId }, ["draft"]);
+    await lockCourse(session, { _id: course._id, tenantId }, ["draft", "published"]);
     const section = course.sections.id(sectionObjectId);
     if (!section) throw new CourseError(404, "NOT_FOUND");
     Object.assign(section, input); await course.save({ session });
@@ -446,7 +456,7 @@ export async function deleteSection(actorId: string, courseId: string, sectionId
   const actor = id(actorId); const sectionObjectId = id(sectionId);
   return mongoose.connection.transaction(async (session) => {
     const { course, tenantId } = await managedCourse(courseId, actorId, session);
-    await lockCourse(session, { _id: course._id, tenantId }, ["draft"]);
+    await lockCourse(session, { _id: course._id, tenantId }, ["draft", "published"]);
     const section = course.sections.id(sectionObjectId);
     if (!section) throw new CourseError(404, "NOT_FOUND");
     if (await LessonModel.exists({ tenantId, courseId: course._id, sectionId: sectionObjectId }).session(session)) throw new CourseError(409, "SECTION_NOT_EMPTY");
@@ -462,7 +472,7 @@ export async function reorderSections(actorId: string, courseId: string, section
   const actor = id(actorId); const requested = sectionIds.map(id);
   return mongoose.connection.transaction(async (session) => {
     const { course, tenantId } = await managedCourse(courseId, actorId, session);
-    await lockCourse(session, { _id: course._id, tenantId }, ["draft"]);
+    await lockCourse(session, { _id: course._id, tenantId }, ["draft", "published"]);
     if (course.sections.length !== requested.length || requested.some((sectionId) => !course.sections.id(sectionId))) throw new CourseError(422, "INVALID_SECTION_ORDER");
     const ordered = requested.map((sectionId) => course.sections.id(sectionId)!);
     ordered.forEach((section, index) => { section.position = index; });
@@ -476,9 +486,9 @@ export async function moveLesson(actorId: string, courseId: string, lessonId: st
   const actor = id(actorId); const lessonObjectId = id(lessonId); const sectionObjectId = sectionId === null ? null : id(sectionId);
   return mongoose.connection.transaction(async (session) => {
     const { course, tenantId } = await managedCourse(courseId, actorId, session);
-    await lockCourse(session, { _id: course._id, tenantId }, ["draft"]);
+    await lockCourse(session, { _id: course._id, tenantId }, ["draft", "published"]);
     if (sectionObjectId && !course.sections.id(sectionObjectId)) throw new CourseError(404, "NOT_FOUND");
-    const lesson = await LessonModel.findOne({ _id: lessonObjectId, tenantId, courseId: course._id, status: "draft" }).session(session);
+    const lesson = await LessonModel.findOne({ _id: lessonObjectId, tenantId, courseId: course._id, status: { $in: ["draft", "published"] } }).session(session);
     if (!lesson) throw new CourseError(404, "NOT_FOUND");
     const peerFilter = { tenantId, courseId: course._id, _id: { $ne: lesson._id }, sectionId: sectionObjectId };
     const peers = await LessonModel.find(peerFilter).sort({ position: 1 }).session(session);
@@ -505,7 +515,7 @@ export async function reorderLessons(actorId: string, courseId: string, lessonId
   const actor = id(actorId); const requested = lessonIds.map(id);
   return mongoose.connection.transaction(async (session) => {
     const { course, tenantId } = await managedCourse(courseId, actorId, session);
-    await lockCourse(session, { _id: course._id, tenantId }, ["draft"]);
+    await lockCourse(session, { _id: course._id, tenantId }, ["draft", "published"]);
     const lessons = await LessonModel.find({ tenantId, courseId: course._id }).session(session);
     if (lessons.length !== requested.length || new Set(lessons.map((lesson) => lesson.id)).size !== requested.length || requested.some((lessonId) => !lessons.some((lesson) => lesson._id.equals(lessonId)))) throw new CourseError(422, "INVALID_LESSON_ORDER");
     for (let index = 0; index < requested.length; index++) await LessonModel.updateOne({ _id: requested[index], tenantId, courseId: course._id }, { $set: { position: 200 + index } }, { session });

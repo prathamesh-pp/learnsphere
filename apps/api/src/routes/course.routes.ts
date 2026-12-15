@@ -3,7 +3,7 @@ import type { AppConfig } from "../config/env.js";
 import { courseController as controller } from "../controllers/course.controller.js";
 import { requireOrganizationPermission } from "../middleware/organization-authorization.middleware.js";
 import { requireManagedCourse, requireManagedCourseList } from "../middleware/course-authorization.middleware.js";
-import { createCourseSchema, createLessonSchema, cursorQuerySchema, discoveryQuerySchema, lessonMoveSchema, lessonOrderSchema, lessonSchema, sectionOrderSchema, sectionSchema, updateCourseSchema, updateSectionSchema, videoProgressSchema } from "../validators/course.validators.js";
+import { createCourseSchema, createLessonSchema, cursorQuerySchema, lessonMoveSchema, lessonOrderSchema, lessonSchema, sectionOrderSchema, sectionSchema, updateCourseSchema, updateSectionSchema, videoProgressSchema } from "../validators/course.validators.js";
 import { uploadGrantSchema } from "../validators/media.validators.js";
 import { createAuthenticatedRouter } from "./authenticated.router.js";
 import { validateBody, validateQuery } from "../middleware/validate.middleware.js";
@@ -29,8 +29,6 @@ export function createCourseRouter(config: AppConfig) {
   router.put("/instructor/courses/:courseId/lessons/order", requireManagedCourse(config, true), validateBody(lessonOrderSchema), controller.reorderLessons);
   router.patch("/instructor/courses/:courseId/lessons/:lessonId", requireManagedCourse(config, true), validateBody(lessonSchema), controller.updateLesson);
   router.delete("/instructor/courses/:courseId/lessons/:lessonId", requireManagedCourse(config, true), controller.deleteLesson);
-  router.get("/courses", validateQuery(discoveryQuerySchema, controller.discovery));
-  router.get("/courses/:courseId", controller.detail);
   router.post("/courses/:courseId/enrollments", controller.enroll);
   router.get("/users/me/enrollments", controller.enrollments);
   router.get("/users/me/enrollments/:enrollmentId", controller.enrollment);

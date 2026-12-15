@@ -378,6 +378,7 @@ model User {
   updatedAt               DateTime                      @updatedAt @db.Timestamptz(3)
   credential              UserCredential?
   sessions                AuthSession[]
+  passwordResetTokens     PasswordResetToken[]
   platformGrants          PlatformGrant[]
   createdOrganizations    Organization[]                @relation("OrganizationCreator")
   memberships             OrganizationMembership[]
@@ -471,6 +472,20 @@ model AuthSession {
   @@index([userId, expiresAt])
   @@index([expiresAt])
   @@map("authsessions")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  userId    String    @db.VarChar(24)
+  tokenHash String    @unique @db.VarChar(64)
+  expiresAt DateTime  @db.Timestamptz(3)
+  usedAt    DateTime? @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, usedAt])
+  @@index([expiresAt])
+  @@map("passwordresettokens")
 }
 
 model PlatformGrant {

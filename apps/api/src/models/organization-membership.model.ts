@@ -1,6 +1,6 @@
 import { Schema, model } from "mongoose";
-export const ORGANIZATION_ROLES = ["STUDENT", "INSTRUCTOR", "RECRUITER", "HIRING_MANAGER", "RECRUITMENT_REVIEWER", "RECRUITMENT_ADMIN", "COMPANY_ADMIN", "MENTOR", "ORGANIZATION_ADMIN"] as const;
-export type OrganizationRole = typeof ORGANIZATION_ROLES[number];
+import { ORGANIZATION_ROLES, type OrganizationRole } from "@lms/shared";
+export { ORGANIZATION_ROLES, type OrganizationRole };
 const membershipSchema = new Schema({
   tenantId: { type: Schema.Types.ObjectId, ref: "Organization", required: true, immutable: true },
   userId: { type: Schema.Types.ObjectId, ref: "User", required: true, immutable: true },

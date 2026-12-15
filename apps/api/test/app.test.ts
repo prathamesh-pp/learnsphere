@@ -160,7 +160,7 @@ test("readiness returns 200 only when MongoDB is available", async () => {
 test("readiness hides dependency error details", async () => {
   const app = createApp(config, {
     checkDatabaseReady: async () => {
-      throw new Error("mongodb://user:secret@internal-host");
+      throw new Error("database connection failed: diagnostic marker");
     },
   });
   const server = app.listen(0) as Server;
@@ -172,7 +172,7 @@ test("readiness hides dependency error details", async () => {
     const response = await fetch(`http://127.0.0.1:${address.port}/health/ready`);
     const body = await response.text();
     assert.equal(response.status, 503);
-    assert.doesNotMatch(body, /secret|internal-host/);
+    assert.doesNotMatch(body, /diagnostic marker/);
   } finally {
     await new Promise<void>((resolve, reject) => {
       server.close((error) => error ? reject(error) : resolve());
@@ -249,16 +249,16 @@ test("request validation returns one generic error envelope", async () => {
   });
 });
 
-test("recovery remains non-enumerating and unavailable without a real delivery provider", async () => {
+test("recovery remains non-enumerating when delivery provider is unconfigured", async () => {
   await withHttpServer(async (baseUrl) => {
     const response = await fetch(`${baseUrl}/api/v1/auth/recovery`, {
       method: "POST",
       headers: { "content-type": "application/json", origin: "http://localhost:5173" },
       body: JSON.stringify({ email: "unknown@example.com" }),
     });
-    assert.equal(response.status, 503);
+    assert.equal(response.status, 202);
     const body = await response.text();
-    assert.match(body, /RECOVERY_UNAVAILABLE/);
+    assert.match(body, /If an account exists for that email, recovery instructions have been sent/);
     assert.doesNotMatch(body, /unknown@example.com|secret|token/);
   });
 });

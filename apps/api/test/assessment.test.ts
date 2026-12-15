@@ -25,3 +25,13 @@ test("answer and grading inputs do not accept client-supplied score or state", (
   assert.equal(answerInputSchema.safeParse({ answer: "a", markedForReview: false }).success, true);
   assert.equal(answerInputSchema.safeParse({ answer: "a", marksAwarded: 100, state: "GRADED" }).success, false);
 });
+
+test("all six question types validate according to grading rules", () => {
+  const base = { text: "Question?", explanation: "", marks: 5, required: true, caseSensitive: false };
+  assert.equal(questionInputSchema.safeParse({ ...base, type: "true_false", options: [], correctAnswers: ["true"], autoGrade: true }).success, true);
+  assert.equal(questionInputSchema.safeParse({ ...base, type: "short_answer", options: [], correctAnswers: [], autoGrade: false }).success, true);
+  assert.equal(questionInputSchema.safeParse({ ...base, type: "short_answer", options: [], correctAnswers: [], autoGrade: true }).success, false);
+  assert.equal(questionInputSchema.safeParse({ ...base, type: "long_answer", options: [], correctAnswers: [], autoGrade: false }).success, true);
+  assert.equal(questionInputSchema.safeParse({ ...base, type: "fill_blank", options: [], correctAnswers: ["42"], autoGrade: true }).success, true);
+  assert.equal(assessmentInputSchema.safeParse({ ...validAssessment, requiredForCompletion: true }).success, true);
+});

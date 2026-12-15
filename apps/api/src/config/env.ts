@@ -34,6 +34,8 @@ const envSchema = z.object({
   RAZORPAY_KEY_ID: z.string().trim().min(1).max(255).optional(),
   RAZORPAY_KEY_SECRET: z.string().min(1).max(512).optional(),
   RAZORPAY_WEBHOOK_SECRET: z.string().min(1).max(512).optional(),
+  RESEND_API_KEY: z.string().trim().min(1).max(512).optional(),
+  RESEND_FROM_EMAIL: z.string().trim().email().max(254).optional(),
   PLATFORM_FEE_BPS: z.string().regex(/^\d+$/, "must be a whole number").default("0").transform(Number).pipe(z.number().int().min(0).max(2500)),
   MONGODB_SERVER_SELECTION_TIMEOUT_MS: z.string().regex(/^\d+$/, "must be a whole number").default("5000")
     .transform(Number)
@@ -83,6 +85,8 @@ export type AppConfig = Readonly<{
   razorpayKeyId?: string;
   razorpayKeySecret?: string;
   razorpayWebhookSecret?: string;
+  resendApiKey?: string;
+  resendFromEmail?: string;
   platformFeeBps: number;
   mongoServerSelectionTimeoutMs: number;
   webOrigin: string;
@@ -118,6 +122,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     razorpayMode: "test",
     platformFeeBps: result.data.PLATFORM_FEE_BPS,
     ...(result.data.PAYMENTS_ENABLED ? { razorpayKeyId: result.data.RAZORPAY_KEY_ID, razorpayKeySecret: result.data.RAZORPAY_KEY_SECRET, razorpayWebhookSecret: result.data.RAZORPAY_WEBHOOK_SECRET } : {}),
+    ...(result.data.RESEND_API_KEY ? { resendApiKey: result.data.RESEND_API_KEY, resendFromEmail: result.data.RESEND_FROM_EMAIL ?? "LearnSphere <onboarding@resend.dev>" } : {}),
     ...(result.data.MEDIA_STORAGE_PROVIDER === "cloudinary" ? { cloudinaryCloudName: result.data.CLOUDINARY_CLOUD_NAME, cloudinaryApiKey: result.data.CLOUDINARY_API_KEY, cloudinaryApiSecret: result.data.CLOUDINARY_API_SECRET } : {}),
     mongoServerSelectionTimeoutMs: result.data.MONGODB_SERVER_SELECTION_TIMEOUT_MS,
     webOrigin: result.data.WEB_ORIGIN,

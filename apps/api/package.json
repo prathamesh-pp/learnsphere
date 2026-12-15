@@ -17,7 +17,11 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
     "test": "node --require ../../scripts/node-userinfo-fallback.cjs --import tsx --test test/*.test.ts",
     "test:integration": "node --require ../../scripts/node-userinfo-fallback.cjs --import tsx --test test/integration/*.test.ts",
+    "test:integration:mongo": "node --require ../../scripts/node-userinfo-fallback.cjs --import tsx --test test/integration/course.integration.test.ts test/integration/identity.integration.test.ts test/integration/organization.integration.test.ts",
+    "test:integration:postgres:all": "node --require ../../scripts/node-userinfo-fallback.cjs --import tsx --test test/integration/prisma-course.integration.test.ts test/integration/prisma-identity.integration.test.ts test/integration/prisma-job-search.integration.test.ts test/integration/prisma-organization.integration.test.ts",
     "test:integration:postgres": "node --require ../../scripts/node-userinfo-fallback.cjs --import tsx --test test/integration/prisma-identity.integration.test.ts",
+    "test:integration:postgres:organization": "node --require ../../scripts/node-userinfo-fallback.cjs --import tsx --test test/integration/prisma-organization.integration.test.ts",
+    "test:integration:postgres:course": "node --require ../../scripts/node-userinfo-fallback.cjs --import tsx --test test/integration/prisma-course.integration.test.ts",
     "openapi:check": "node --require ../../scripts/node-userinfo-fallback.cjs --import tsx src/openapi/validate-cli.ts",
     "openapi:generate": "node --require ../../scripts/node-userinfo-fallback.cjs --import tsx src/openapi/generate-cli.ts"
   },

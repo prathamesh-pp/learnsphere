@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { useLoginMutation, useRegisterMutation, useRequestAccountRecoveryMutation } from "../services/api";
+import { useConfirmAccountRecoveryMutation, useLoginMutation, useRegisterMutation, useRequestAccountRecoveryMutation } from "../services/api";
 
 function errorMessage(error: unknown): string {
   if (typeof error === "object" && error && "data" in error) {
@@ -40,5 +40,50 @@ export function RegisterPage() {
 export function ForgotPasswordPage() {
   const [request, result] = useRequestAccountRecoveryMutation(); const [submitted, setSubmitted] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); const form = new FormData(event.currentTarget); const response = await request({ email: String(form.get("email")) }); if ("data" in response) setSubmitted(true); }
-  return <AuthLayout title="Account recovery" description="Enter your email to request account recovery."><form className="auth-form" onSubmit={submit}><label>Email address<input name="email" type="email" autoComplete="email" required maxLength={254} /></label>{submitted && <p role="status" className="auth-notice">Your request was accepted. Follow any verification instructions if they are available for your account.</p>}{result.isError && <p role="alert" className="inline-error">{errorMessage(result.error)}</p>}<button className="button button-dark full" disabled={result.isLoading}>{result.isLoading ? "Sending…" : "Request recovery"}</button></form><p className="auth-switch"><Link to="/login">Back to sign in</Link></p><p className="auth-note">If recovery is unavailable for this service, the API will say so. No password reset is simulated.</p></AuthLayout>;
+  return <AuthLayout title="Account recovery" description="Enter your email to request a password reset link."><form className="auth-form" onSubmit={submit}><label>Email address<input name="email" type="email" autoComplete="email" required maxLength={254} /></label>{submitted && <p role="status" className="auth-notice">If an account exists for that email, recovery instructions have been sent.</p>}{result.isError && <p role="alert" className="inline-error">{errorMessage(result.error)}</p>}<button className="button button-dark full" disabled={result.isLoading}>{result.isLoading ? "Sending…" : "Request recovery"}</button></form><p className="auth-switch"><Link to="/login">Back to sign in</Link></p></AuthLayout>;
+}
+
+export function ResetPasswordPage() {
+  const [params] = useSearchParams();
+  const token = params.get("token") ?? "";
+  const [confirm, result] = useConfirmAccountRecoveryMutation();
+  const [showPassword, setShowPassword] = useState(false);
+  const [completed, setCompleted] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const response = await confirm({ token, password: String(form.get("password")) });
+    if ("data" in response) setCompleted(true);
+  }
+
+  return (
+    <AuthLayout title={completed ? "Password updated" : "Set a new password"} description={completed ? "Your password has been reset. You can now sign in." : "Choose a new password for your LearnSphere account."}>
+      {completed ? (
+        <div className="auth-confirmation">
+          <p>Your password has been updated and previous sessions were signed out.</p>
+          <Link className="button button-dark full" to="/login">Go to sign in</Link>
+        </div>
+      ) : !token ? (
+        <div className="auth-confirmation">
+          <p role="alert" className="inline-error">This password reset link is missing its token. Request a new recovery link.</p>
+          <Link className="button button-dark full" to="/forgot-password">Request recovery</Link>
+        </div>
+      ) : (
+        <form className="auth-form" onSubmit={submit}>
+          <label>
+            New password
+            <span className="password-control">
+              <input name="password" type={showPassword ? "text" : "password"} autoComplete="new-password" required minLength={12} maxLength={128} />
+              <button type="button" className="password-toggle" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? "Hide password" : "Show password"}>{showPassword ? "Hide" : "Show"}</button>
+            </span>
+            <small>Use at least 12 characters.</small>
+          </label>
+          {result.isError && <p role="alert" className="inline-error">{errorMessage(result.error)}</p>}
+          <button className="button button-dark full" disabled={result.isLoading}>{result.isLoading ? "Updating…" : "Reset password"}</button>
+        </form>
+      )}
+      <p className="auth-switch"><Link to="/login">Back to sign in</Link></p>
+    </AuthLayout>
+  );
 }

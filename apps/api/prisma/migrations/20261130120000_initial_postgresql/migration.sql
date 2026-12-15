@@ -1,4 +1,4 @@
-﻿-- CreateSchema
+-- CreateSchema
 CREATE SCHEMA IF NOT EXISTS "public";
 
 -- CreateEnum
@@ -1963,8 +1963,39 @@ ALTER TABLE "courses" ADD CONSTRAINT "courses_owner_scope_tenant_check"
       OR ("ownerScope" = 'organization' AND "tenantId" IS NOT NULL));
 
 -- Weighted, language-neutral job discovery index replacing Mongo text search.
+CREATE FUNCTION public.learnsphere_join_text_array(input_values TEXT[], separator TEXT)
+RETURNS TEXT
+LANGUAGE plpgsql
+IMMUTABLE
+PARALLEL SAFE
+SET search_path = pg_catalog
+AS $function$
+DECLARE
+    input_value TEXT;
+    joined_values TEXT := '';
+    has_value BOOLEAN := FALSE;
+BEGIN
+    IF input_values IS NULL THEN
+        RETURN NULL;
+    END IF;
+
+    FOREACH input_value IN ARRAY input_values
+    LOOP
+        IF input_value IS NOT NULL THEN
+            IF has_value THEN
+                joined_values := joined_values || COALESCE(separator, '');
+            END IF;
+            joined_values := joined_values || input_value;
+            has_value := TRUE;
+        END IF;
+    END LOOP;
+
+    RETURN joined_values;
+END;
+$function$;
+
 CREATE INDEX "joblistings_search_idx" ON "joblistings" USING GIN (
   (setweight(to_tsvector('simple', coalesce("title", '')), 'A') ||
-   setweight(to_tsvector('simple', coalesce(array_to_string("skills", ' '), '')), 'B') ||
+   setweight(to_tsvector('simple', coalesce(public.learnsphere_join_text_array("skills", ' '), '')), 'B') ||
    setweight(to_tsvector('simple', coalesce("description", '')), 'C'))
 ) WHERE "status" = 'PUBLISHED';
