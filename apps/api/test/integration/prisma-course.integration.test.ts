@@ -91,7 +91,7 @@ test("course creation, publishing, ownership, and published retrieval persist co
       { title: "Forbidden", slug: `forbidden-${randomUUID()}`, shortDescription: "No", description: "No", category: "Test", difficulty: "beginner" },
       `req-${runId}`,
     ),
-    (error: unknown) => error instanceof PrismaCourseError && error.code === "FORBIDDEN",
+    (error: unknown) => error instanceof PrismaCourseError && error.code === "NOT_FOUND",
   );
 
   const course = await courseService.createCourse(

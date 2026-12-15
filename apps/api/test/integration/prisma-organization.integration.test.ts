@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, afterEach, test } from "node:test";
+import { Prisma } from "@prisma/client";
 import {
   PrismaOrganizationError,
   PrismaOrganizationService,
@@ -161,8 +162,22 @@ test("concurrent invitation acceptance has exactly one winner", async () => {
     organization.acceptInvitation(invitee.id, invitation.token, `req-${runId}`),
     organization.acceptInvitation(invitee.id, invitation.token, `req-${runId}`),
   ]);
-  assert.equal(outcomes.filter((outcome) => outcome.status === "fulfilled").length, 1);
+  const winners = outcomes.filter((outcome) => outcome.status === "fulfilled");
+  const losers = outcomes.filter((outcome) => outcome.status === "rejected");
+  assert.equal(winners.length, 1);
+  assert.equal(losers.length, 1);
+  const loser = outcomes.find((outcome): outcome is PromiseRejectedResult => outcome.status === "rejected");
+  assert.ok(loser, "one concurrent request must lose");
+  const loserReason = loser.reason;
+  assert.ok(
+    (loserReason instanceof PrismaOrganizationError && loserReason.code === "INVITATION_INVALID") ||
+    (loserReason instanceof Prisma.PrismaClientKnownRequestError && loserReason.code === "P2034"),
+    "the losing request must observe an invalid invitation or a serializable transaction conflict",
+  );
   assert.equal(await prisma.organizationMembership.count({
     where: { tenantId: created.id, userId: invitee.id, status: "active" },
   }), 1);
+  const acceptedInvitation = await prisma.organizationInvitation.findUnique({ where: { id: invitation.id } });
+  assert.equal(acceptedInvitation?.status, "accepted");
+  assert.equal(acceptedInvitation?.acceptedBy, invitee.id);
 });

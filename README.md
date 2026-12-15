@@ -77,13 +77,15 @@ Run from the repository root:
 | `npm run build` | Build shared package, web app, and API |
 | `npm run typecheck` | Typecheck shared package, API, and web app |
 | `npm test` | Run API unit and HTTP tests |
-| `npm run test:integration` | Run API integration tests against an isolated local replica set |
+| `npm run test:integration:mongo` | Run MongoDB integration tests against an isolated local replica set |
+| `npm run test:integration:postgres:all` | Run all PostgreSQL integration tests against the isolated local PostgreSQL database |
+| `npm run test:integration` | Run all API integration tests; requires both MongoDB and PostgreSQL test databases |
 | `npm run test --workspace @lms/web` | Run frontend tests |
 | `npm run openapi:generate` | Generate `docs/architecture/openapi.json` from the current Zod schemas and route contract |
 | `npm run openapi:check` | Validate the OpenAPI structure, route coverage, and generated artifact freshness |
 | `npm run verify` | Run typechecks, API and frontend tests, OpenAPI checks, production builds, and `git diff --check` |
 
-Integration tests require `LMS_INTEGRATION_MONGODB_URI` pointing to a loopback MongoDB replica set and the dedicated `learnsphere_phase2_test` database. The replica set must have a writable primary. Tests use uniquely scoped fixtures, clean up their records, and do not drop the database or collections. CI provisions MongoDB 8, polls for readiness and a primary, prints container diagnostics on failure, and removes the container even if tests fail.
+MongoDB integration tests require `LMS_INTEGRATION_MONGODB_URI` pointing to a loopback MongoDB replica set and the dedicated `learnsphere_phase2_test` database. The replica set must have a writable primary. Run only these suites with `npm run test:integration:mongo`. Tests use uniquely scoped fixtures, clean up their records, and do not drop the database or collections. CI provisions MongoDB 8, polls for readiness and a primary, prints container diagnostics on failure, and removes the container even if tests fail.
 
 ## Architecture and operations
 
@@ -124,12 +126,29 @@ for ($attempt = 0; $attempt -lt 30; $attempt++) {
 }
 if ($primary -ne "true") { docker logs learnsphere-mongo; throw "MongoDB did not elect a writable primary." }
 $env:LMS_INTEGRATION_MONGODB_URI = "mongodb://127.0.0.1:27017/learnsphere_phase2_test?replicaSet=rs0"
-npm run test:integration
+npm run test:integration:mongo
 docker rm -f learnsphere-mongo
 Remove-Item Env:LMS_INTEGRATION_MONGODB_URI
 ```
 
 Integration tests use real transactions and concurrency against MongoDB; they are intentionally separate from `npm run verify`. On failure, inspect `docker logs learnsphere-mongo` before cleanup.
+
+## Local PostgreSQL integration tests
+
+PostgreSQL integration tests require a local, isolated database with the Prisma migrations already applied. Use host `127.0.0.1` (the guard also permits `localhost`), port `5433`, role `learnsphere_test`, database `learnsphere_identity_test`, and no query parameter except optional `schema=public`. Do not use a production or shared database.
+
+Set all three test URLs to that same isolated database URL. If local authentication requires a password, URI-encode it in the URL and do not commit or share it. The job-search suite uses `PG_COURSE_TEST_URL`.
+
+```powershell
+$testUrl = "postgresql://learnsphere_test@127.0.0.1:5433/learnsphere_identity_test?schema=public"
+$env:PG_IDENTITY_TEST_URL = $testUrl
+$env:PG_ORGANIZATION_TEST_URL = $testUrl
+$env:PG_COURSE_TEST_URL = $testUrl
+npm run test:integration:postgres:all
+Remove-Item Env:PG_IDENTITY_TEST_URL, Env:PG_ORGANIZATION_TEST_URL, Env:PG_COURSE_TEST_URL
+```
+
+The root command builds `@lms/shared` and generates Prisma Client before running the four PostgreSQL suites. Run these suites separately from MongoDB with `npm run test:integration:postgres:all`; the generic `npm run test:integration` command runs both database families and therefore requires both sets of test services and environment variables.
 
 ## Optional providers and deployment limits
 

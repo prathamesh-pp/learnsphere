@@ -58,10 +58,10 @@ test("Prisma identity registration, login, sessions, CSRF, MFA replay and recove
   assert.equal(await identity.mfaEnabled(user.id), true);
   assert.equal(await identity.authenticate(setupLogin.session.token), undefined);
 
-  const currentTotp = createTotp(setup.secret);
-  const mfaLogin = await identity.login({ email, password, totpCode: currentTotp });
+  const nextTotp = createTotp(setup.secret, Date.now() + 30_000);
+  const mfaLogin = await identity.login({ email, password, totpCode: nextTotp });
   assert.ok(await identity.authenticate(mfaLogin.session.token));
-  await assert.rejects(identity.login({ email, password, totpCode: currentTotp }), PrismaInvalidCredentialsError);
+  await assert.rejects(identity.login({ email, password, totpCode: nextTotp }), PrismaInvalidCredentialsError);
   const recoveryLogin = await identity.login({ email, password, recoveryCode: recoveryCodes[0] });
   assert.ok(await identity.authenticate(recoveryLogin.session.token));
   await assert.rejects(identity.login({ email, password, recoveryCode: recoveryCodes[0] }), PrismaInvalidCredentialsError);

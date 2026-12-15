@@ -30,4 +30,4 @@ for (const [label, executable, args] of checks) {
   }
 }
 
-console.info("\nAll local quality-gate checks passed. Database integration tests are separate; run npm run test:integration with the isolated replica set configured.");
+console.info("\nAll local quality-gate checks passed. Database integration tests are separate; run npm run test:integration:mongo with an isolated MongoDB replica set or npm run test:integration:postgres:all with the isolated PostgreSQL database configured.");

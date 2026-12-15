@@ -21,15 +21,21 @@ test("immutable text-array join matches PostgreSQL array_to_string", async () =>
       ('empty array', ARRAY[]::text[], ' '::text),
       ('single element', ARRAY['one']::text[], ' '::text),
       ('multiple elements', ARRAY['one', 'two']::text[], ' '::text),
+      ('all-null elements', ARRAY[NULL, NULL]::text[], ' '::text),
+      ('leading null element', ARRAY[NULL, 'one']::text[], ' '::text),
+      ('trailing null element', ARRAY['one', NULL]::text[], ' '::text),
+      ('consecutive null elements', ARRAY['one', NULL, NULL, 'two']::text[], ' '::text),
       ('null elements', ARRAY['one', NULL, 'three']::text[], ' '::text),
       ('empty-string element', ARRAY['one', '', 'three']::text[], ' '::text),
+      ('empty delimiter', ARRAY['one', 'two']::text[], ''::text),
+      ('empty delimiter with null element', ARRAY['one', NULL, 'two']::text[], ''::text),
       ('non-default lower bound', '[0:2]={one,two,three}'::text[], ' / '::text),
       ('null delimiter', ARRAY['one', 'two']::text[], NULL::text)
     ) AS cases(case_name, input_values, separator)
     ORDER BY cases.case_name
   `;
 
-  assert.equal(rows.length, 8);
+  assert.equal(rows.length, 14);
   for (const row of rows) {
     assert.equal(row.actual, row.expected, row.case_name);
   }
@@ -39,12 +45,14 @@ test("job listing search index keeps its weighted GIN expression and published p
   const indexes = await prisma.$queryRaw<Array<{
     access_method: string;
     is_valid: boolean;
+    is_ready: boolean;
     definition: string;
     predicate: string;
   }>>`
     SELECT
       access_method.amname AS access_method,
       index_info.indisvalid AS is_valid,
+      index_info.indisready AS is_ready,
       pg_get_indexdef(index_info.indexrelid) AS definition,
       pg_get_expr(index_info.indpred, index_info.indrelid) AS predicate
     FROM pg_index AS index_info
@@ -73,6 +81,7 @@ test("job listing search index keeps its weighted GIN expression and published p
   const definition = index.definition.toLowerCase();
   assert.equal(index.access_method, "gin");
   assert.equal(index.is_valid, true);
+  assert.equal(index.is_ready, true);
   assert.ok(definition.includes("to_tsvector('simple'::regconfig"));
   assert.ok(definition.includes("setweight(") && definition.includes("'a'::\"char\""));
   assert.ok(definition.includes("'b'::\"char\""));
