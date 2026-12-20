@@ -1,6 +1,8 @@
 # LearnSphere database design
 
-**Status:** Identity/session, organization/access, curriculum, and Phase 5.2.1 Cloudinary private-media records are implemented. The `contentData` union is runtime-validated; only verified server-owned asset IDs are attached. Private delivery remains gated until the actual Cloudinary account is smoke-tested. Generic `assets` and `mediaRenditions` rows below remain future designs. MongoDB replica set is required for media lifecycle transactions.
+**Current database:** PostgreSQL through Prisma is the application's persistence layer. Conceptual schemas and MongoDB/ObjectId/index examples below are historical artifacts, not live storage. The Prisma schema and migrations define the implemented relational model.
+
+**Status:** Identity/session, organization/access, curriculum, assessments, commerce, community, jobs, and Cloudinary private-media metadata are represented in the Prisma schema. The `contentData` union is runtime-validated; only verified server-owned asset IDs are attached. Private delivery remains gated until the actual Cloudinary account is smoke-tested. Generic `assets` and `mediaRenditions` rows below remain future designs. PostgreSQL transactions provide atomic media and assessment lifecycle changes.
 
 ### Implemented organization/access foundation
 

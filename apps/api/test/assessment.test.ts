@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { PrismaClient } from "@prisma/client";
+import { PrismaAssessmentError, PrismaAssessmentService } from "../src/services/prisma-assessment.service.js";
 import { answerInputSchema, assessmentInputSchema, questionInputSchema, updateAssessmentSchema, updateQuestionSchema } from "../src/validators/assessment.validators.js";
 
 const validAssessment = { title: "Final exam", description: "", instructions: "Read each question", type: "timed_exam", passingPercentage: 70, durationMinutes: 60, attemptLimit: 2, availableFrom: null, availableUntil: null, randomizeQuestions: true, allowAnswerReview: true, resultVisibility: "after_grading" } as const;
+
 test("assessment settings enforce timed duration, availability order and bounded attempts", () => {
   assert.equal(assessmentInputSchema.safeParse(validAssessment).success, true);
   assert.equal(assessmentInputSchema.safeParse({ ...validAssessment, durationMinutes: null }).success, false);
@@ -34,4 +37,19 @@ test("all six question types validate according to grading rules", () => {
   assert.equal(questionInputSchema.safeParse({ ...base, type: "long_answer", options: [], correctAnswers: [], autoGrade: false }).success, true);
   assert.equal(questionInputSchema.safeParse({ ...base, type: "fill_blank", options: [], correctAnswers: ["42"], autoGrade: true }).success, true);
   assert.equal(assessmentInputSchema.safeParse({ ...validAssessment, requiredForCompletion: true }).success, true);
+});
+
+test("assessment access requires current course-read membership even when enrolled", async () => {
+  let enrollmentLookups = 0;
+  const prisma = {
+    course: { findFirst: async () => ({ id: "course-1", tenantId: "tenant-1" }) },
+    enrollment: { findFirst: async () => { enrollmentLookups += 1; return { id: "enrollment-1" }; } },
+    organizationMembership: { findFirst: async () => ({ roleBindings: [{ role: "MENTOR" }] }) },
+  } as unknown as PrismaClient;
+  const service = new PrismaAssessmentService(prisma);
+  await assert.rejects(
+    service.listStudentAssessments("student-1", "course-1"),
+    (error: unknown) => error instanceof PrismaAssessmentError && error.status === 404 && error.code === "NOT_FOUND",
+  );
+  assert.equal(enrollmentLookups, 1);
 });

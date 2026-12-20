@@ -3,7 +3,7 @@ import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
 import { PrismaAssessmentError, PrismaAssessmentService } from "../src/services/prisma-assessment.service.js";
 import { PrismaCertificateService } from "../src/services/prisma-certificate.service.js";
-import { sha256 } from "../src/services/session.service.js";
+import { sha256 } from "../src/security/auth-crypto.js";
 
 test("PrismaAssessmentService enforces attempt limits, answer validation, objective grading, manual grading, and answer-key hiding (mocked PrismaClient)", async () => {
   let attemptState: "IN_PROGRESS" | "SUBMITTED" | "GRADED" = "IN_PROGRESS";
@@ -172,22 +172,35 @@ test("PrismaCertificateService evaluates completion, auto-issues certificates, r
         tenant: { name: "LearnSphere" },
         requiredSections: [],
         requiredAssessments: [{ assessmentId: "assess-1" }],
+        sections: [],
       }),
+      findUnique: async () => ({ owner: { displayName: "Instructor" } }),
     },
-    enrollment: { findFirst: async () => ({ id: "enr-1", progressPercent: 100 }) },
+    enrollment: { findFirst: async () => ({ id: "enr-1", progressPercent: 100 }), update: async () => ({}) },
     assessmentAttempt: { findFirst: async () => ({ id: "att-1" }) },
+    assessment: { findMany: async () => [{ id: "assess-1" }] },
     courseCompletion: {
       upsert: async () => ({ id: "comp-1", status: "completed", completedAt: new Date("2026-12-10T00:00:00Z") }),
     },
     certificate: {
       findUnique: async ({ where }: { where: { enrollmentId?: string; verificationCodeHash?: string } }) =>
         where.verificationCodeHash ? certs.get(where.verificationCodeHash) ?? null : createdCert,
-      create: async ({ data }: { data: Record<string, unknown> }) => {
-        createdCert = data;
-        return data;
+      create: async ({
+        data,
+        select,
+      }: {
+        data: Record<string, unknown>;
+        select: Record<string, boolean>;
+      }) => {
+        createdCert = Object.fromEntries(
+          Object.keys(select).map((field) => [field, data[field]]),
+        );
+        return createdCert;
       },
     },
-    user: { findUnique: async () => ({ displayName: "Ada Learner" }) },
+    user: { findUnique: async () => ({ displayName: "Ada Learner", status: "active" }) },
+    organization: { findUnique: async () => ({ name: "LearnSphere", settings: {} }) },
+    auditEvent: { create: async () => ({}) },
   };
 
   const prisma = {
@@ -200,6 +213,8 @@ test("PrismaCertificateService evaluates completion, auto-issues certificates, r
   const completion = await service.recalculateCourseCompletion("student-1", "course-1");
   assert.equal(completion.eligible, true);
   assert.equal(completion.certificate?.status, "ISSUED");
+  assert.equal(Object.hasOwn(completion.certificate ?? {}, "verificationCode"), false);
+  assert.equal(Object.hasOwn(completion.certificate ?? {}, "verificationCodeHash"), false);
 
   assert.equal((await service.verifyCertificate("too-short")).status, "INVALID");
   assert.equal((await service.verifyCertificate(validCode)).valid, true);

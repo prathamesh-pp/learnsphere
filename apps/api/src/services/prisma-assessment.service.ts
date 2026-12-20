@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { rolesAllow } from "./organization.service.js";
+import { rolesAllow } from "../authorization/organization-policy.js";
 
 export class PrismaAssessmentError extends Error {
   constructor(readonly status: 400 | 403 | 404 | 409 | 422, readonly code: string) {
@@ -23,7 +23,7 @@ function equalAnswer(actual: unknown, expected: string[], question: { type: stri
 }
 
 export class PrismaAssessmentService {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(private readonly prisma: PrismaClient, private readonly onCompletionChange?: (studentId: string, courseId: string) => Promise<unknown>) {}
 
   private async assertInstructorCourse(tx: Prisma.TransactionClient, courseId: string, actorId: string) {
     const course = await tx.course.findFirst({ where: { id: courseId, ownerScope: "organization" } });
@@ -47,7 +47,143 @@ export class PrismaAssessmentService {
       where: { tenantId: course.tenantId, courseId: course.id, studentId, status: { in: ["active", "completed"] } },
     });
     if (!enrollment) throw new PrismaAssessmentError(404, "NOT_FOUND");
+    const membership = await tx.organizationMembership.findFirst({
+      where: { tenantId: course.tenantId, userId: studentId, status: "active", organization: { status: "active" } },
+      include: { roleBindings: { select: { role: true } } },
+    });
+    if (!membership || !rolesAllow(membership.roleBindings.map((binding) => binding.role), "course.read")) {
+      throw new PrismaAssessmentError(404, "NOT_FOUND");
+    }
     return { course, tenantId: course.tenantId, enrollment };
+  }
+
+  async listInstructorAssessments(actorId: string, courseId: string) {
+    const { tenantId } = await this.prisma.$transaction((tx) => this.assertInstructorCourse(tx, courseId, actorId));
+    return this.prisma.assessment.findMany({ where: { tenantId, courseId }, orderBy: { updatedAt: "desc" } });
+  }
+
+  async updateAssessment(actorId: string, courseId: string, assessmentId: string, input: Record<string, unknown>) {
+    return this.prisma.$transaction(async (tx) => {
+      const { tenantId } = await this.assertInstructorCourse(tx, courseId, actorId);
+      const current = await tx.assessment.findFirst({ where: { id: assessmentId, courseId, tenantId } });
+      if (!current) throw new PrismaAssessmentError(404, "NOT_FOUND");
+      if (current.status === "archived") throw new PrismaAssessmentError(409, "ASSESSMENT_ARCHIVED");
+      if (await tx.assessmentAttempt.count({ where: { assessmentId } })) throw new PrismaAssessmentError(409, "ASSESSMENT_HAS_ATTEMPTS");
+      const fields = ["title", "description", "instructions", "type", "sectionId", "lessonId", "passingPercentage", "durationMinutes", "attemptLimit", "availableFrom", "availableUntil", "randomizeQuestions", "allowAnswerReview", "resultVisibility", "requiredForCompletion"];
+      const data = Object.fromEntries(Object.entries(input).filter(([key]) => fields.includes(key)));
+      if (typeof data.sectionId === "string" && !await tx.courseSection.findFirst({ where: { id: data.sectionId, courseId } })) throw new PrismaAssessmentError(404, "NOT_FOUND");
+      if (typeof data.lessonId === "string" && !await tx.lesson.findFirst({ where: { id: data.lessonId, courseId, tenantId } })) throw new PrismaAssessmentError(404, "NOT_FOUND");
+      return tx.assessment.update({ where: { id: assessmentId }, data: { ...data, mutationVersion: { increment: 1 } } });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
+  async listInstructorQuestions(actorId: string, courseId: string, assessmentId: string) {
+    const { tenantId } = await this.prisma.$transaction((tx) => this.assertInstructorCourse(tx, courseId, actorId));
+    const assessment = await this.prisma.assessment.findFirst({ where: { id: assessmentId, courseId, tenantId }, select: { id: true } });
+    if (!assessment) throw new PrismaAssessmentError(404, "NOT_FOUND");
+    return this.prisma.assessmentQuestion.findMany({ where: { assessmentId }, orderBy: { position: "asc" }, include: { options: true } });
+  }
+
+  async saveQuestion(actorId: string, courseId: string, assessmentId: string, input: Record<string, unknown>, questionId?: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const { tenantId } = await this.assertInstructorCourse(tx, courseId, actorId);
+      const assessment = await tx.assessment.findFirst({ where: { id: assessmentId, courseId, tenantId } });
+      if (!assessment) throw new PrismaAssessmentError(404, "NOT_FOUND");
+      if (assessment.status !== "draft") throw new PrismaAssessmentError(409, "ASSESSMENT_LOCKED");
+      if (await tx.assessmentAttempt.count({ where: { assessmentId } })) throw new PrismaAssessmentError(409, "ASSESSMENT_HAS_ATTEMPTS");
+      if (assessment.type === "assignment" && input.autoGrade) throw new PrismaAssessmentError(422, "ASSIGNMENTS_REQUIRE_MANUAL_GRADING");
+      const existing = questionId ? await tx.assessmentQuestion.findFirst({ where: { id: questionId, assessmentId }, include: { options: true } }) : null;
+      if (questionId && !existing) throw new PrismaAssessmentError(404, "NOT_FOUND");
+      if (!existing && await tx.assessmentQuestion.count({ where: { assessmentId } }) >= 100) throw new PrismaAssessmentError(422, "QUESTION_LIMIT_REACHED");
+      const options = Array.isArray(input.options) ? input.options as Array<{ optionKey: string; text: string }> : [];
+      const common = {
+        type: input.type as never, text: String(input.text ?? ""), explanation: String(input.explanation ?? ""),
+        marks: Number(input.marks), position: Number(input.position ?? existing?.position ?? 0), required: input.required !== false,
+        correctAnswers: Array.isArray(input.correctAnswers) ? input.correctAnswers.map(String) : [],
+        autoGrade: Boolean(input.autoGrade), caseSensitive: Boolean(input.caseSensitive),
+      };
+      if (!existing) {
+        return tx.assessmentQuestion.create({ data: { ...common, tenantId, courseId, assessmentId, options: { create: options } }, include: { options: true } });
+      }
+      await tx.assessmentQuestionOption.deleteMany({ where: { questionId: existing.id } });
+      return tx.assessmentQuestion.update({ where: { id: existing.id }, data: { ...common, options: { create: options } }, include: { options: true } });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
+  async deleteQuestion(actorId: string, courseId: string, assessmentId: string, questionId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const { tenantId } = await this.assertInstructorCourse(tx, courseId, actorId);
+      const assessment = await tx.assessment.findFirst({ where: { id: assessmentId, courseId, tenantId } });
+      if (!assessment) throw new PrismaAssessmentError(404, "NOT_FOUND");
+      if (assessment.status !== "draft") throw new PrismaAssessmentError(409, "ASSESSMENT_LOCKED");
+      if (await tx.assessmentAttempt.count({ where: { assessmentId } })) throw new PrismaAssessmentError(409, "ASSESSMENT_HAS_ATTEMPTS");
+      const deleted = await tx.assessmentQuestion.deleteMany({ where: { id: questionId, assessmentId } });
+      if (!deleted.count) throw new PrismaAssessmentError(404, "NOT_FOUND");
+      return { deleted: true };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
+  async listStudentAssessments(studentId: string, courseId: string) {
+    const { tenantId } = await this.assertStudentEnrollment(this.prisma, courseId, studentId);
+    const now = new Date();
+    const rows = await this.prisma.assessment.findMany({
+      where: { tenantId, courseId, status: "published", OR: [{ availableFrom: null }, { availableFrom: { lte: now } }] },
+      orderBy: { createdAt: "desc" },
+    });
+    return Promise.all(rows.map(async (assessment) => {
+      const [attemptCount, activeAttempt] = await Promise.all([
+        this.prisma.assessmentAttempt.count({ where: { assessmentId: assessment.id, studentId } }),
+        this.prisma.assessmentAttempt.findFirst({ where: { assessmentId: assessment.id, studentId, state: "IN_PROGRESS", OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }, select: { id: true } }),
+      ]);
+      return {
+        ...assessment, attemptCount, attemptsRemaining: Math.max(0, assessment.attemptLimit - attemptCount),
+        activeAttemptId: activeAttempt?.id ?? null,
+        currentlyAvailable: (!assessment.availableFrom || assessment.availableFrom <= now) && (!assessment.availableUntil || assessment.availableUntil > now),
+      };
+    }));
+  }
+
+  async studentAttemptHistory(studentId: string, courseId: string, assessmentId: string) {
+    const { tenantId } = await this.assertStudentEnrollment(this.prisma, courseId, studentId);
+    const assessment = await this.prisma.assessment.findFirst({ where: { id: assessmentId, courseId, tenantId, status: "published" } });
+    if (!assessment) throw new PrismaAssessmentError(404, "NOT_FOUND");
+    const attempts = await this.prisma.assessmentAttempt.findMany({ where: { assessmentId, studentId }, orderBy: { attemptNumber: "desc" } });
+    return attempts.map((attempt) => {
+      const visible = assessment.resultVisibility === "immediate" || (assessment.resultVisibility === "after_grading" && attempt.gradingStatus === "finalized");
+      if (visible) return attempt;
+      const { marksAwarded: _marksAwarded, percentage: _percentage, passed: _passed, feedback: _feedback, autoScore: _autoScore, ...safe } = attempt;
+      return safe;
+    });
+  }
+
+  async instructorSubmissions(actorId: string, courseId: string, assessmentId: string) {
+    const { tenantId } = await this.assertInstructorCourse(this.prisma, courseId, actorId);
+    const assessment = await this.prisma.assessment.findFirst({ where: { id: assessmentId, courseId, tenantId }, select: { id: true } });
+    if (!assessment) throw new PrismaAssessmentError(404, "NOT_FOUND");
+    const attempts = await this.prisma.assessmentAttempt.findMany({ where: { assessmentId }, orderBy: [{ submittedAt: "desc" }, { createdAt: "desc" }], include: { student: { select: { id: true, displayName: true, emailNormalized: true } } } });
+    return attempts.map(({ student, ...attempt }) => ({ ...attempt, student: { id: student.id, displayName: student.displayName, email: student.emailNormalized } }));
+  }
+
+  async instructorSubmission(actorId: string, courseId: string, assessmentId: string, attemptId: string) {
+    const { tenantId } = await this.assertInstructorCourse(this.prisma, courseId, actorId);
+    const assessment = await this.prisma.assessment.findFirst({ where: { id: assessmentId, courseId, tenantId } });
+    if (!assessment) throw new PrismaAssessmentError(404, "NOT_FOUND");
+    const attempt = await this.prisma.assessmentAttempt.findFirst({
+      where: { id: attemptId, assessmentId, courseId, tenantId },
+      include: { student: { select: { id: true, displayName: true, emailNormalized: true } }, answers: true },
+    });
+    if (!attempt) throw new PrismaAssessmentError(404, "NOT_FOUND");
+    const questions = await this.prisma.assessmentQuestion.findMany({ where: { assessmentId }, orderBy: { position: "asc" }, include: { options: true } });
+    const answers = new Map(attempt.answers.map((answer) => [answer.questionId, answer]));
+    return {
+      assessment,
+      attempt: (({ student: _student, answers: _answers, ...safeAttempt }) => safeAttempt)(attempt),
+      student: { id: attempt.student.id, displayName: attempt.student.displayName, email: attempt.student.emailNormalized },
+      questions: questions.map((question) => {
+        const answer = answers.get(question.id);
+        return { ...question, answer: answer?.answer ?? null, marksAwarded: answer?.marksAwarded ?? null, feedback: answer?.feedback ?? "" };
+      }),
+    };
   }
 
   async createAssessment(
@@ -140,6 +276,7 @@ export class PrismaAssessmentService {
 
       const existing = await tx.assessmentAttempt.findFirst({
         where: { assessmentId: assessment.id, studentId, state: "IN_PROGRESS" },
+        include: { questionOrder: { orderBy: { position: "asc" }, select: { questionId: true } } },
       });
       if (existing) return existing;
 
@@ -180,6 +317,7 @@ export class PrismaAssessmentService {
             create: ids.map((questionId, position) => ({ questionId, position })),
           },
         },
+        include: { questionOrder: { orderBy: { position: "asc" }, select: { questionId: true } } },
       });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
@@ -243,7 +381,7 @@ export class PrismaAssessmentService {
   }
 
   async submitAttempt(studentId: string, courseId: string, assessmentId: string, attemptId: string) {
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const { tenantId } = await this.assertStudentEnrollment(tx, courseId, studentId);
       const assessment = await tx.assessment.findFirst({ where: { id: assessmentId, courseId, tenantId, status: "published" } });
       if (!assessment) throw new PrismaAssessmentError(404, "NOT_FOUND");
@@ -296,9 +434,11 @@ export class PrismaAssessmentService {
           ...(needsReview ? {} : { marksAwarded: autoScore, percentage, passed }),
         },
       });
-      if (claimed.count !== 1) return tx.assessmentAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
-      return tx.assessmentAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
+      if (claimed.count !== 1) return tx.assessmentAttempt.findUniqueOrThrow({ where: { id: attempt.id }, include: { questionOrder: { orderBy: { position: "asc" }, select: { questionId: true } } } });
+      return tx.assessmentAttempt.findUniqueOrThrow({ where: { id: attempt.id }, include: { questionOrder: { orderBy: { position: "asc" }, select: { questionId: true } } } });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    await this.onCompletionChange?.(studentId, courseId);
+    return result;
   }
 
   async gradeAnswer(
@@ -319,16 +459,22 @@ export class PrismaAssessmentService {
 
       const answer = await tx.assessmentAnswer.findUnique({ where: { attemptId_questionId: { attemptId, questionId } } });
       if (!answer) throw new PrismaAssessmentError(404, "NOT_FOUND");
+      const attempt = await tx.assessmentAttempt.findFirst({ where: { id: attemptId, assessmentId, courseId, tenantId } });
+      if (!attempt || !["SUBMITTED", "AUTO_SUBMITTED", "GRADED"].includes(attempt.state)) throw new PrismaAssessmentError(404, "NOT_FOUND");
+      if (attempt.gradingStatus === "finalized") throw new PrismaAssessmentError(409, "GRADE_FINALIZED");
 
-      return tx.assessmentAnswer.update({
-        where: { id: answer.id },
+      const updated = await tx.assessmentAnswer.updateMany({
+        where: { id: answer.id, version: answer.version },
         data: { marksAwarded, feedback, gradedBy: actorId, gradedAt: new Date(), version: { increment: 1 } },
       });
+      if (updated.count !== 1) throw new PrismaAssessmentError(409, "GRADING_CONFLICT");
+      await tx.assessmentAttempt.update({ where: { id: attempt.id }, data: { gradingStatus: "in_progress", version: { increment: 1 } } });
+      return tx.assessmentAnswer.findUniqueOrThrow({ where: { id: answer.id } });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
   async finalizeGrading(actorId: string, courseId: string, assessmentId: string, attemptId: string, feedback: string) {
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const { tenantId } = await this.assertInstructorCourse(tx, courseId, actorId);
       const assessment = await tx.assessment.findFirst({ where: { id: assessmentId, courseId, tenantId } });
       if (!assessment) throw new PrismaAssessmentError(404, "NOT_FOUND");
@@ -338,6 +484,7 @@ export class PrismaAssessmentService {
       });
       if (!attempt) throw new PrismaAssessmentError(404, "NOT_FOUND");
       if (attempt.state === "IN_PROGRESS") throw new PrismaAssessmentError(409, "ATTEMPT_IN_PROGRESS");
+      if (attempt.gradingStatus === "finalized") throw new PrismaAssessmentError(409, "GRADE_FINALIZED");
 
       let totalAwarded = 0;
       for (const item of attempt.questionOrder) {
@@ -351,7 +498,7 @@ export class PrismaAssessmentService {
       const percentage = assessment.totalMarks > 0 ? Math.round((cappedMarks / assessment.totalMarks) * 10000) / 100 : 0;
       const passed = percentage >= assessment.passingPercentage;
 
-      return tx.assessmentAttempt.update({
+      const finalized = await tx.assessmentAttempt.update({
         where: { id: attempt.id },
         data: {
           marksAwarded: cappedMarks,
@@ -365,13 +512,18 @@ export class PrismaAssessmentService {
           version: { increment: 1 },
         },
       });
+      return { ...finalized, questionOrder: await tx.assessmentAttemptQuestion.findMany({ where: { attemptId: attempt.id }, orderBy: { position: "asc" }, select: { questionId: true } }) };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    await this.onCompletionChange?.(result.studentId, courseId);
+    return result;
   }
 
   async getAttempt(studentId: string, courseId: string, assessmentId: string, attemptId: string) {
     const { tenantId } = await this.assertStudentEnrollment(this.prisma, courseId, studentId);
     const assessment = await this.prisma.assessment.findFirst({ where: { id: assessmentId, courseId, tenantId, status: "published" } });
     if (!assessment) throw new PrismaAssessmentError(404, "NOT_FOUND");
+    const expired = await this.prisma.assessmentAttempt.findFirst({ where: { id: attemptId, assessmentId, courseId, tenantId, studentId, state: "IN_PROGRESS", expiresAt: { lte: new Date() } }, select: { id: true, expiresAt: true } });
+    if (expired?.expiresAt && expired.expiresAt <= new Date()) await this.submitAttempt(studentId, courseId, assessmentId, attemptId);
     const attempt = await this.prisma.assessmentAttempt.findFirst({
       where: { id: attemptId, assessmentId, courseId, tenantId, studentId },
       include: { questionOrder: { orderBy: { position: "asc" }, include: { question: { include: { options: true } } } }, answers: true },
@@ -399,6 +551,6 @@ export class PrismaAssessmentService {
       };
     });
 
-    return { attempt, questions, canReview: reveal };
+    return { attempt: { ...attempt, questionOrder: attempt.questionOrder.map((entry) => ({ questionId: entry.questionId })) }, questions, canReview: reveal };
   }
 }

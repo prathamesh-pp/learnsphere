@@ -5,10 +5,11 @@ import { createAuthRateLimiter } from "../middleware/auth-rate-limit.middleware.
 import { createAuthenticatedRouter } from "./authenticated.router.js";
 import { loginSchema, recoveryInitiationSchema, recoveryResetSchema, registrationSchema, totpVerifySchema } from "../validators/auth.validators.js";
 import { validateBody } from "../middleware/validate.middleware.js";
+import type { PrismaIdentityService } from "../services/prisma-identity.service.js";
 
-export function createAuthRouter(config: AppConfig): Router {
+export function createAuthRouter(config: AppConfig, identity?: PrismaIdentityService): Router {
   const router = Router();
-  const controller = createAuthController(config);
+  const controller = identity ? createAuthController(config, undefined, identity) : createAuthController(config);
   const registrationLimiter = createAuthRateLimiter(3, 60 * 60 * 1000);
   const loginLimiter = createAuthRateLimiter(10, 15 * 60 * 1000);
   const recoveryLimiter = createAuthRateLimiter(3, 60 * 60 * 1000);

@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { COURSE_DIFFICULTIES } from "../models/course.model.js";
 import { contentMatchesType, isStorageBackedContent, lessonContentSchema, lessonContentTypeSchema } from "./lesson-content.validators.js";
+const COURSE_DIFFICULTIES = ["beginner", "intermediate", "advanced"] as const;
 
 const httpsUrl = z.url().max(2048).refine((value) => { try { const url = new URL(value); return url.protocol === "https:" && !url.username && !url.password; } catch { return false; } });
 const list = (maxItems: number) => z.array(z.string().trim().min(1).max(240)).max(maxItems);

@@ -5,7 +5,7 @@ import { createEmailProvider, ResendEmailProvider, UnconfiguredEmailProvider } f
 import { recoveryResetSchema } from "../src/validators/auth.validators.js";
 
 const baseEnv = {
-  MONGODB_URI: "mongodb://127.0.0.1:27017/lms_test?replicaSet=rs0",
+  DATABASE_URL: "postgresql://test:test@127.0.0.1:5432/lms_test",
   MFA_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64url"),
 };
 

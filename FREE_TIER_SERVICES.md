@@ -37,7 +37,7 @@
 ### 3. Database — Neon PostgreSQL (Free Tier)
 - **Connection Strings:** Neon provides a pooled connection string (`-pooler` / PgBouncer) for runtime queries (`DATABASE_URL`) and a direct connection string (`DIRECT_URL`) for `prisma migrate deploy`.
 - **SSL Requirement:** Neon requires `sslmode=require` on connections.
-- **Schema & Runtime Gap:** `apps/api/prisma/schema.prisma` and `20261130120000_initial_postgresql/migration.sql` exist, and `prisma-client.ts` uses `@prisma/adapter-pg`, but live API routes still run on MongoDB/Mongoose (`MONGODB_URI` is currently required in `env.ts`).
+- **Current runtime:** API startup, readiness, and live persistence paths use Prisma/PostgreSQL. The repository has no MongoDB runtime or test database requirement.
 
 ### 4. File Storage — Cloudinary (Free Tier)
 - **Current Implementation:** Server-side streamed uploads via `media.service.ts` and `private-asset-storage.service.ts` (`type: "authenticated"`). Size limits (100 MB video, 10 MB docs/resources) and MIME checks are enforced server-side.

@@ -1,8 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { OrganizationRole } from "@lms/shared";
-import { rolesAllow } from "./organization.service.js";
-import { sha256 } from "./session.service.js";
+import { rolesAllow } from "../authorization/organization-policy.js";
+import { sha256 } from "../security/auth-crypto.js";
+
+const ALL_ROLES: readonly OrganizationRole[] = ["STUDENT", "INSTRUCTOR", "RECRUITER", "HIRING_MANAGER", "RECRUITMENT_REVIEWER", "RECRUITMENT_ADMIN", "COMPANY_ADMIN", "MENTOR", "ORGANIZATION_ADMIN"];
 
 export class PrismaOrganizationError extends Error {
   constructor(readonly status: 403 | 404 | 409 | 422, readonly code: string) {
@@ -13,6 +15,31 @@ export class PrismaOrganizationError extends Error {
 
 export class PrismaOrganizationService {
   constructor(private readonly prisma: PrismaClient) {}
+
+  async getOrganization(actorId: string, organizationId: string) {
+    const membership = await this.prisma.organizationMembership.findFirst({ where: { tenantId: organizationId, userId: actorId, status: "active", organization: { status: "active" } }, select: { id: true } });
+    if (!membership) throw new PrismaOrganizationError(404, "NOT_FOUND");
+    const organization = await this.prisma.organization.findFirst({ where: { id: organizationId, status: "active" } });
+    if (!organization) throw new PrismaOrganizationError(404, "NOT_FOUND");
+    return organization;
+  }
+
+  async updateOrganization(actorId: string, organizationId: string, input: { name?: string; settings?: unknown }, requestId: string) {
+    if (input.name !== undefined && (!input.name.trim() || input.name.trim().length > 120)) throw new PrismaOrganizationError(422, "VALIDATION_ERROR");
+    if (input.settings !== undefined) {
+      if (!input.settings || typeof input.settings !== "object" || Array.isArray(input.settings) || Object.keys(input.settings).length > 20) throw new PrismaOrganizationError(422, "VALIDATION_ERROR");
+      const serialized = JSON.stringify(input.settings);
+      if (serialized.length > 4096 || /secret|token|password|credential|key/i.test(serialized)) throw new PrismaOrganizationError(422, "VALIDATION_ERROR");
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const member = await tx.organizationMembership.findFirst({ where: { tenantId: organizationId, userId: actorId, status: "active" }, include: { roleBindings: { select: { role: true } } } });
+      if (!member || !rolesAllow(member.roleBindings.map((r) => r.role), "organization.manage")) throw new PrismaOrganizationError(403, "FORBIDDEN");
+      const updated = await tx.organization.updateMany({ where: { id: organizationId, status: "active" }, data: { ...(input.name !== undefined ? { name: input.name.trim() } : {}), ...(input.settings !== undefined ? { settings: input.settings as Prisma.InputJsonValue } : {}) } });
+      if (updated.count !== 1) throw new PrismaOrganizationError(404, "NOT_FOUND");
+      await tx.auditEvent.create({ data: { tenantId: organizationId, actorId, action: "organization.settings.changed", resourceType: "organization", resourceId: organizationId, requestId, metadata: { changedFields: Object.keys(input) } } });
+      return tx.organization.findUniqueOrThrow({ where: { id: organizationId } });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
 
   async listUserOrganizations(userId: string) {
     const memberships = await this.prisma.organizationMembership.findMany({
@@ -153,6 +180,10 @@ export class PrismaOrganizationService {
     requestId: string,
   ) {
     const emailNormalized = email.trim().toLowerCase();
+    const requestedRoles = [...new Set(roles)];
+    if (!emailNormalized || requestedRoles.length === 0 || requestedRoles.some((role) => !ALL_ROLES.includes(role))) {
+      throw new PrismaOrganizationError(422, "VALIDATION_ERROR");
+    }
     const rawToken = randomBytes(32).toString("base64url");
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     const invitation = await this.prisma.$transaction(async (tx) => {
@@ -161,7 +192,9 @@ export class PrismaOrganizationService {
         include: { roleBindings: { select: { role: true } } },
       });
       const actorRoles = actorMember?.roleBindings.map((r) => r.role) ?? [];
-      if (!actorMember || !rolesAllow(actorRoles, "member.invite")) {
+      if (!actorMember || !rolesAllow(actorRoles, "member.invite") || requestedRoles.some((role) =>
+        (role === "ORGANIZATION_ADMIN" && !actorRoles.includes("ORGANIZATION_ADMIN")) ||
+        (role === "COMPANY_ADMIN" && !actorRoles.includes("COMPANY_ADMIN")))) {
         throw new PrismaOrganizationError(403, "FORBIDDEN");
       }
       const existingPending = await tx.organizationInvitation.findFirst({
@@ -184,7 +217,7 @@ export class PrismaOrganizationService {
           invitedBy: actorId,
           status: "pending",
           expiresAt,
-          roleBindings: { create: [...new Set(roles)].map((role) => ({ role })) },
+          roleBindings: { create: requestedRoles.map((role) => ({ role })) },
         },
       });
       await tx.auditEvent.create({
@@ -195,7 +228,7 @@ export class PrismaOrganizationService {
           resourceType: "organizationInvitation",
           resourceId: created.id,
           requestId,
-          metadata: { emailNormalized, roles },
+          metadata: { emailNormalized, roles: requestedRoles },
         },
       });
       return created;

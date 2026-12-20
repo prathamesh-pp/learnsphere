@@ -11,19 +11,25 @@ import type { RequestHandler } from "express";
 import { createOrganizationRouter } from "./routes/organization.routes.js";
 import { createCourseRouter } from "./routes/course.routes.js";
 import { createAssessmentRouter } from "./routes/assessment.routes.js";
-import { createCertificateRouter } from "./routes/certificate.routes.js";
+import { createCertificateRouter, createPublicCertificateRouter } from "./routes/certificate.routes.js";
 import { createMarketplaceRouter } from "./routes/marketplace.routes.js";
 import { createPaymentWebhookRouter } from "./routes/payment-webhook.routes.js";
 import { createPaymentRouter } from "./routes/payment.routes.js";
 import { openApiDocument } from "./openapi/document.js";
 import { apiDocsHtml } from "./openapi/docs.js";
 import { createCommunityRouter } from "./routes/community.routes.js";
-import { createJobsRouter } from "./modules/jobs/jobs.routes.js";
+import { createJobsRouter, createPublicJobsRouter } from "./modules/jobs/jobs.routes.js";
+import type { PrismaIdentityService } from "./services/prisma-identity.service.js";
+import type { PrismaJobsService } from "./services/prisma-jobs.service.js";
 
 export type AppDependencies = Readonly<{
   checkDatabaseReady: () => Promise<boolean>;
-  /** Injectable session resolver for isolated HTTP tests; production uses the real Mongo-backed resolver. */
+  /** Injectable session resolver for isolated HTTP tests; production resolves sessions through PostgreSQL. */
   resolveSession?: RequestHandler;
+  /** Identity boundary for HTTP tests; production uses PrismaIdentityService. */
+  identityService?: PrismaIdentityService;
+  /** Jobs service boundary for DB-independent HTTP contract tests. */
+  jobsService?: PrismaJobsService;
 }>;
 
 declare global {
@@ -34,6 +40,8 @@ export function createApp(config: AppConfig, dependencies: AppDependencies = {
   checkDatabaseReady: isDatabaseReady,
 }) {
   const app = express();
+  app.locals.config = config;
+  app.locals.jobsService = dependencies.jobsService;
 
   app.use((request, response, next) => {
     request.auditRequestId = randomUUID();
@@ -52,8 +60,10 @@ export function createApp(config: AppConfig, dependencies: AppDependencies = {
     app.get("/api/openapi.json", (_request, response) => response.json(openApiDocument));
     app.get("/api/docs", (_request, response) => response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'").type("html").send(apiDocsHtml));
   }
-  app.use("/api/v1/auth", createAuthRouter(config));
+  app.use("/api/v1/auth", createAuthRouter(config, dependencies.identityService));
   app.use("/api/v1", createMarketplaceRouter());
+  app.use("/api/v1", createPublicJobsRouter());
+  app.use(createPublicCertificateRouter());
   app.use("/api/v1", createOrganizationRouter(config));
   app.use("/api/v1", createCourseRouter(config));
   app.use("/api/v1", createAssessmentRouter(config));

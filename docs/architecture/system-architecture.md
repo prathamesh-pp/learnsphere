@@ -1,13 +1,15 @@
 # LearnSphere system architecture
 
+**Current application database:** PostgreSQL through Prisma. MongoDB deployment and query recommendations in this document are historical planning material and are not current runtime dependencies.
+
 **Status:** modular monolith. Identity, organization access, courses, structured curriculum, validated lesson content, and guarded video progress are implemented in the Vite frontend and Express API. AWS S3/CloudFront, Redis/BullMQ workers, FFmpeg, malware scanning, and private asset delivery are target architecture only and are not configured in this repository.
 
 ## Architecture principles
 
 1. Start as a **modular monolith** with one deployable API and explicit domain boundaries. Do not split services before measured load, team ownership, or isolation needs justify the operational cost.
-2. Keep business rules in domain/application services, not route handlers, UI components, or Mongoose hooks alone.
+2. Keep business rules in domain/application services, not route handlers or UI components.
 3. Treat tenant scope and authorization as mandatory inputs at resource access boundaries.
-4. Persist authoritative state in MongoDB; use Redis/BullMQ for transient coordination and asynchronous work, not as the only record of business outcomes.
+4. Persist authoritative state in PostgreSQL through Prisma; use Redis/BullMQ only for transient coordination and asynchronous work, not as the only record of business outcomes.
 5. Use provider adapters around external services and expose truthful pending/succeeded/failed states.
 6. Make asynchronous events, retries, idempotency, audit, and observability explicit.
 

@@ -1,10 +1,27 @@
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
+import { randomUUID } from "node:crypto";
+import { after, afterEach, test } from "node:test";
 import { createPostgresTestPrisma } from "./postgres-test-helper.js";
 
 const prisma = createPostgresTestPrisma("PG_COURSE_TEST_URL");
+const runId = randomUUID();
+const userIds = new Set<string>();
+const organizationIds = new Set<string>();
 
 after(async () => prisma.$disconnect());
+
+afterEach(async () => {
+  for (const organizationId of organizationIds) {
+    await prisma.jobListing.deleteMany({ where: { organizationId } });
+    await prisma.jobCompanyProfile.deleteMany({ where: { organizationId } });
+    await prisma.organization.deleteMany({ where: { id: organizationId } });
+  }
+  organizationIds.clear();
+  for (const userId of userIds) {
+    await prisma.user.deleteMany({ where: { id: userId } });
+  }
+  userIds.clear();
+});
 
 test("immutable text-array join matches PostgreSQL array_to_string", async () => {
   const rows = await prisma.$queryRaw<Array<{
@@ -90,4 +107,105 @@ test("job listing search index keeps its weighted GIN expression and published p
   assert.ok(definition.includes("learnsphere_join_text_array(skills"));
   assert.ok(definition.includes("description"));
   assert.match(index.predicate.toLowerCase(), /status\s*=\s*'published'/);
+});
+
+test("job search ranks title, skill, and description matches and paginates filtered results", async () => {
+  const { PrismaJobsService } = await import("../../src/services/prisma-jobs.service.js");
+  const service = new PrismaJobsService(prisma);
+  const user = await prisma.user.create({
+    data: {
+      emailNormalized: `job-search-${runId}@example.test`,
+      displayName: "Search Test",
+      status: "active",
+    },
+  });
+  userIds.add(user.id);
+  const organization = await prisma.organization.create({
+    data: {
+      name: `Job Search ${runId}`,
+      slug: `job-search-${runId}`,
+      kind: "company",
+      status: "active",
+      createdBy: user.id,
+    },
+  });
+  organizationIds.add(organization.id);
+  await prisma.jobCompanyProfile.create({
+    data: { organizationId: organization.id, displayName: `Search Company ${runId}` },
+  });
+
+  const titleMatch = await prisma.jobListing.create({
+    data: {
+      organizationId: organization.id,
+      createdBy: user.id,
+      updatedBy: user.id,
+      title: "PostgreSQL engineer",
+      description: "Build reliable services",
+      skills: ["database"],
+      employmentType: "full_time",
+      opportunityType: "JOB",
+      workMode: "remote",
+      status: "PUBLISHED",
+    },
+  });
+  const skillMatch = await prisma.jobListing.create({
+    data: {
+      organizationId: organization.id,
+      createdBy: user.id,
+      updatedBy: user.id,
+      title: "Database engineer",
+      description: "Build reliable services",
+      skills: ["postgresql"],
+      employmentType: "full_time",
+      opportunityType: "JOB",
+      workMode: "remote",
+      status: "PUBLISHED",
+    },
+  });
+  const descriptionMatch = await prisma.jobListing.create({
+    data: {
+      organizationId: organization.id,
+      createdBy: user.id,
+      updatedBy: user.id,
+      title: "Database engineer",
+      description: "Work with PostgreSQL",
+      skills: ["database"],
+      employmentType: "full_time",
+      opportunityType: "JOB",
+      workMode: "remote",
+      status: "PUBLISHED",
+    },
+  });
+  await prisma.jobListing.create({
+    data: {
+      organizationId: organization.id,
+      createdBy: user.id,
+      updatedBy: user.id,
+      title: "Frontend engineer",
+      description: "Build browser applications",
+      skills: ["typescript"],
+      employmentType: "full_time",
+      opportunityType: "JOB",
+      workMode: "remote",
+      status: "PUBLISHED",
+    },
+  });
+
+  const firstPage = await service.listListings({ q: "postgresql", limit: 1 });
+  assert.equal(firstPage.count, 3);
+  assert.equal(firstPage.items[0]?.id, titleMatch.id);
+  assert.equal(firstPage.hasMore, true);
+  assert.ok(firstPage.nextCursor);
+
+  const secondPage = await service.listListings({ q: "postgresql", limit: 1, cursor: firstPage.nextCursor! });
+  assert.equal(secondPage.items[0]?.id, skillMatch.id);
+  assert.equal(secondPage.hasMore, true);
+
+  const thirdPage = await service.listListings({ q: "postgresql", limit: 1, cursor: secondPage.nextCursor! });
+  assert.equal(thirdPage.items[0]?.id, descriptionMatch.id);
+  assert.equal(thirdPage.hasMore, false);
+
+  const filtered = await service.listListings({ q: "postgresql", skill: "postgresql" });
+  assert.deepEqual(filtered.items.map((item) => item.id), [skillMatch.id]);
+  assert.equal(filtered.count, 1);
 });

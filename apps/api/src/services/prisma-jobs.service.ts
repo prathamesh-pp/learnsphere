@@ -10,7 +10,7 @@ import {
   WorkMode,
   type PrismaClient,
 } from "@prisma/client";
-import { rolesAllow } from "./organization.service.js";
+import { rolesAllow } from "../authorization/organization-policy.js";
 
 export class PrismaJobsError extends Error {
   constructor(readonly status: 400 | 403 | 404 | 409 | 422, readonly code: string) {
@@ -20,6 +20,23 @@ export class PrismaJobsError extends Error {
 }
 
 const OBJECT_ID_PATTERN = /^[a-f\d]{24}$/i;
+
+type ListingFilters = {
+  cursor?: string;
+  limit?: number;
+  type?: OpportunityType;
+  workMode?: WorkMode;
+  employmentType?: JobEmploymentType;
+  experienceMaximum?: number;
+  postedWithinDays?: number;
+  location?: string;
+  skill?: string;
+  company?: string;
+  q?: string;
+  sort?: "recent" | "deadline";
+};
+
+type ListingCursor = { date: Date; id: string; rank?: number };
 
 function assertValidId(value: string, status: 400 | 404 = 404): string {
   if (!OBJECT_ID_PATTERN.test(value)) {
@@ -37,26 +54,32 @@ function isUniqueConstraintError(error: unknown): boolean {
   );
 }
 
-function encodeCursor(date: Date, id: string): string {
-  return Buffer.from(JSON.stringify({ date: date.toISOString(), id })).toString("base64url");
+function encodeCursor(date: Date, id: string, rank?: number): string {
+  return Buffer.from(JSON.stringify({ date: date.toISOString(), id, ...(rank === undefined ? {} : { rank }) })).toString("base64url");
 }
 
-function decodeCursor(value?: string): { date: Date; id: string } | undefined {
+function decodeCursor(value?: string): ListingCursor | undefined {
   if (!value) return undefined;
   try {
     const parsed = JSON.parse(Buffer.from(value, "base64url").toString("utf8")) as {
       date?: unknown;
       id?: unknown;
+      rank?: unknown;
     };
     if (
       typeof parsed.date !== "string" ||
       !Number.isFinite(Date.parse(parsed.date)) ||
       typeof parsed.id !== "string" ||
-      !OBJECT_ID_PATTERN.test(parsed.id)
+      !OBJECT_ID_PATTERN.test(parsed.id) ||
+      (parsed.rank !== undefined && (typeof parsed.rank !== "number" || !Number.isFinite(parsed.rank) || parsed.rank < 0))
     ) {
       throw new Error("Invalid cursor");
     }
-    return { date: new Date(parsed.date), id: parsed.id };
+    return {
+      date: new Date(parsed.date),
+      id: parsed.id,
+      ...(typeof parsed.rank === "number" ? { rank: parsed.rank } : {}),
+    };
   } catch {
     throw new PrismaJobsError(400, "INVALID_CURSOR");
   }
@@ -149,6 +172,11 @@ function candidateInterviewView(interview: {
   };
 }
 
+const publicListingFields = ["title", "description", "responsibilities", "qualifications", "preferredQualifications", "skills", "employmentType", "opportunityType", "experienceMinimum", "experienceMaximum", "educationRequirements", "location", "locations", "workMode", "openings", "compensation", "benefits", "applicationDeadline", "startDate", "applicationInstructions", "status", "createdAt", "updatedAt"] as const;
+function publicListingView(listing: Record<string, any>): { id: string; _id: string; title: string; [key: string]: any } {
+  return { id: listing.id, _id: listing.id, title: listing.title, ...Object.fromEntries(publicListingFields.map((field) => [field, listing[field]])), applicationQuestions: (listing.applicationQuestions ?? []).map((question: Record<string, unknown>) => ({ id: question.id, questionKey: question.questionKey, prompt: question.prompt, position: question.position, required: question.required, type: question.type })) };
+}
+
 export class PrismaJobsService {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -212,6 +240,117 @@ export class PrismaJobsService {
       create: { userId, actorId, kind, resourceId, dedupeKey },
       update: {},
     });
+  }
+
+  private async searchListingPage(
+    filters: ListingFilters,
+    companyOrgIds: string[] | undefined,
+    searchQuery: string,
+    now: Date,
+    limit: number,
+    cursor: ListingCursor | undefined,
+    sortByDeadline: boolean,
+  ) {
+    if (cursor && cursor.rank === undefined) throw new PrismaJobsError(400, "INVALID_CURSOR");
+
+    const vector = Prisma.sql`(
+      setweight(to_tsvector('simple', coalesce(j."title", '')), 'A') ||
+      setweight(to_tsvector('simple', coalesce(public.learnsphere_join_text_array(j."skills", ' '), '')), 'B') ||
+      setweight(to_tsvector('simple', coalesce(j."description", '')), 'C')
+    )`;
+    const conditions: Prisma.Sql[] = [
+      Prisma.sql`j."status" = 'PUBLISHED'`,
+      Prisma.sql`EXISTS (
+        SELECT 1 FROM "organizations" AS o
+        WHERE o."id" = j."organizationId" AND o."status" = 'active' AND o."kind" = 'company'
+      )`,
+      Prisma.sql`${vector} @@ search_query.query`,
+    ];
+
+    if (filters.type) conditions.push(Prisma.sql`j."opportunityType" = ${filters.type}::"OpportunityType"`);
+    if (filters.workMode) conditions.push(Prisma.sql`j."workMode" = ${filters.workMode}::"WorkMode"`);
+    if (filters.employmentType) conditions.push(Prisma.sql`j."employmentType" = ${filters.employmentType}::"JobEmploymentType"`);
+    if (filters.experienceMaximum !== undefined) {
+      conditions.push(Prisma.sql`j."experienceMinimum" <= ${filters.experienceMaximum}`);
+    }
+    if (filters.postedWithinDays !== undefined) {
+      conditions.push(Prisma.sql`j."createdAt" >= ${new Date(now.getTime() - filters.postedWithinDays * 86_400_000)}`);
+    }
+    if (filters.skill) conditions.push(Prisma.sql`j."skills" @> ARRAY[${filters.skill.trim()}]::text[]`);
+    if (filters.location) {
+      const location = filters.location.trim();
+      conditions.push(Prisma.sql`(j."locationNormalized" = ${location.toLowerCase()} OR j."locations" @> ARRAY[${location}]::text[])`);
+    }
+    if (filters.company && companyOrgIds) {
+      conditions.push(
+        companyOrgIds.length
+          ? Prisma.sql`j."organizationId" IN (${Prisma.join(companyOrgIds)})`
+          : Prisma.sql`FALSE`,
+      );
+    }
+    conditions.push(
+      sortByDeadline
+        ? Prisma.sql`j."applicationDeadline" > ${now}`
+        : Prisma.sql`(j."applicationDeadline" IS NULL OR j."applicationDeadline" > ${now})`,
+    );
+
+    const matched = Prisma.sql`
+      WITH search_query AS (
+        SELECT plainto_tsquery('simple', ${searchQuery}) AS query
+      ),
+      matches AS (
+        SELECT
+          j."id",
+          j."createdAt",
+          j."applicationDeadline",
+          ts_rank_cd(${vector}, search_query.query) AS "rank"
+        FROM "joblistings" AS j
+        CROSS JOIN search_query
+        WHERE ${Prisma.join(conditions, " AND ")}
+      )
+    `;
+    const countRows = await this.prisma.$queryRaw<Array<{ count: number }>>(
+      Prisma.sql`${matched} SELECT COUNT(*)::int AS count FROM matches`,
+    );
+    const cursorCondition = !cursor
+      ? Prisma.empty
+      : sortByDeadline
+        ? Prisma.sql`WHERE (
+            "applicationDeadline" > ${cursor.date}
+            OR (
+              "applicationDeadline" = ${cursor.date}
+              AND ("rank" < ${cursor.rank} OR ("rank" = ${cursor.rank} AND "id" > ${cursor.id}))
+            )
+          )`
+        : Prisma.sql`WHERE (
+            "rank" < ${cursor.rank}
+            OR (
+              "rank" = ${cursor.rank}
+              AND (
+                "createdAt" < ${cursor.date}
+                OR ("createdAt" = ${cursor.date} AND "id" < ${cursor.id})
+              )
+            )
+          )`;
+    const pageRows = await this.prisma.$queryRaw<Array<{ id: string; rank: number; sortDate: Date }>>(
+      Prisma.sql`
+        ${matched}
+        SELECT
+          "id",
+          "rank",
+          ${sortByDeadline ? Prisma.sql`"applicationDeadline"` : Prisma.sql`"createdAt"`} AS "sortDate"
+        FROM matches
+        ${cursorCondition}
+        ORDER BY ${
+          sortByDeadline
+            ? Prisma.sql`"applicationDeadline" ASC, "rank" DESC, "id" ASC`
+            : Prisma.sql`"rank" DESC, "createdAt" DESC, "id" DESC`
+        }
+        LIMIT ${limit + 1}
+      `,
+    );
+
+    return { count: countRows[0]?.count ?? 0, pageRows };
   }
 
   // --- Career & Company Profiles ---
@@ -634,23 +773,12 @@ export class PrismaJobsService {
     });
   }
 
-  async listListings(filters: {
-    cursor?: string;
-    limit?: number;
-    type?: OpportunityType;
-    workMode?: WorkMode;
-    employmentType?: JobEmploymentType;
-    experienceMaximum?: number;
-    postedWithinDays?: number;
-    location?: string;
-    skill?: string;
-    company?: string;
-    q?: string;
-    sort?: "recent" | "deadline";
-  }) {
+  async listListings(filters: ListingFilters) {
     const cursor = decodeCursor(filters.cursor);
     const now = new Date();
     const sortByDeadline = filters.sort === "deadline";
+    const searchQuery = filters.q?.trim();
+    const limit = Math.min(50, Math.max(1, Number(filters.limit) || 20));
 
     let companyOrgIds: string[] | undefined;
     if (filters.company) {
@@ -676,16 +804,7 @@ export class PrismaJobsService {
         OR: [{ locationNormalized: loc }, { locations: { has: filters.location.trim() } }],
       });
     }
-    if (filters.q) {
-      const q = filters.q.trim();
-      andFilters.push({
-        OR: [
-          { title: { contains: q, mode: "insensitive" } },
-          { description: { contains: q, mode: "insensitive" } },
-        ],
-      });
-    }
-    if (cursor) {
+    if (cursor && !searchQuery) {
       andFilters.push(
         sortByDeadline
           ? {
@@ -718,20 +837,55 @@ export class PrismaJobsService {
       AND: andFilters,
     };
 
-    const limit = Math.min(50, Math.max(1, Number(filters.limit) || 20));
-    const [rows, count] = await Promise.all([
-      this.prisma.jobListing.findMany({
-        where,
-        orderBy: sortByDeadline
-          ? [{ applicationDeadline: "asc" }, { id: "asc" }]
-          : [{ createdAt: "desc" }, { id: "desc" }],
-        take: limit + 1,
-      }),
-      this.prisma.jobListing.count({ where }),
-    ]);
+    let rows: Awaited<ReturnType<PrismaClient["jobListing"]["findMany"]>>;
+    let count: number;
+    let hasMore: boolean;
+    let nextCursor: string | null;
+    if (searchQuery) {
+      const { count: total, pageRows } = await this.searchListingPage(
+        filters,
+        companyOrgIds,
+        searchQuery,
+        now,
+        limit,
+        cursor,
+        sortByDeadline,
+      );
+      const selectedPage = pageRows.slice(0, limit);
+      const databaseRows = selectedPage.length
+        ? await this.prisma.jobListing.findMany({ where: { id: { in: selectedPage.map((row) => row.id) } }, include: { applicationQuestions: { orderBy: { position: "asc" } } } })
+        : [];
+      const rowsById = new Map(databaseRows.map((row) => [row.id, row]));
+      rows = selectedPage.flatMap((row) => {
+        const listing = rowsById.get(row.id);
+        return listing ? [listing] : [];
+      });
+      count = total;
+      hasMore = pageRows.length > limit;
+      const last = selectedPage.at(-1);
+      nextCursor = hasMore && last ? encodeCursor(last.sortDate, last.id, last.rank) : null;
+    } else {
+      const [allRows, total] = await Promise.all([
+        this.prisma.jobListing.findMany({
+          where,
+          include: { applicationQuestions: { orderBy: { position: "asc" } } },
+          orderBy: sortByDeadline
+            ? [{ applicationDeadline: "asc" }, { id: "asc" }]
+            : [{ createdAt: "desc" }, { id: "desc" }],
+          take: limit + 1,
+        }),
+        this.prisma.jobListing.count({ where }),
+      ]);
+      hasMore = allRows.length > limit;
+      rows = allRows.slice(0, limit);
+      count = total;
+      const last = rows.at(-1);
+      nextCursor = hasMore && last
+        ? encodeCursor(sortByDeadline ? last.applicationDeadline! : last.createdAt, last.id)
+        : null;
+    }
 
-    const hasMore = rows.length > limit;
-    const items = rows.slice(0, limit);
+    const items = rows;
     const tenantIds = [...new Set(items.map((r) => r.organizationId))];
     const [companies, organizations] = await Promise.all([
       tenantIds.length
@@ -750,15 +904,12 @@ export class PrismaJobsService {
 
     const companyMap = new Map(companies.map((c) => [c.organizationId, c]));
     const orgMap = new Map(organizations.map((o) => [o.id, o.name]));
-    const last = items.at(-1);
-    const nextCursor =
-      hasMore && last ? encodeCursor(sortByDeadline ? last.applicationDeadline! : last.createdAt, last.id) : null;
 
     return {
       items: items
         .filter((r) => orgMap.has(r.organizationId))
         .map((r) => ({
-          ...r,
+          ...publicListingView(r),
           company: {
             name: companyMap.get(r.organizationId)?.displayName ?? orgMap.get(r.organizationId)!,
             industry: companyMap.get(r.organizationId)?.industry ?? "",
@@ -791,7 +942,7 @@ export class PrismaJobsService {
     if (!org) throw new PrismaJobsError(404, "NOT_FOUND");
 
     return {
-      ...listing,
+      ...publicListingView(listing),
       company: {
         name: company?.displayName ?? org.name,
         description: company?.description ?? "",
@@ -1375,6 +1526,40 @@ export class PrismaJobsService {
       where: { organizationId },
       orderBy: [{ startsAt: "asc" }, { id: "asc" }],
       take: Math.min(50, Math.max(1, limit)),
+    });
+  }
+
+  async updateInterview(actorId: string, organizationId: string, interviewId: string, input: Record<string, any>, requestId: string) {
+    assertValidId(interviewId);
+    return this.prisma.$transaction(async (tx) => {
+      await this.authorizeOrganization(tx, actorId, organizationId, "interviews.manage");
+      const current = await tx.jobInterview.findFirst({ where: { id: interviewId, organizationId }, include: { interviewers: { select: { userId: true } } } });
+      if (!current) throw new PrismaJobsError(404, "NOT_FOUND");
+      const data: Prisma.JobInterviewUpdateInput = {};
+      for (const key of ["title", "type", "durationMinutes", "timezone", "location", "meetingDetails", "candidateInstructions", "status", "internalFeedback", "candidateFeedback"] as const) {
+        if (input[key] !== undefined) Object.assign(data, { [key]: input[key] });
+      }
+      if (input.startsAt !== undefined) {
+        const startsAt = new Date(input.startsAt);
+        if (!Number.isFinite(startsAt.getTime()) || startsAt <= new Date()) throw new PrismaJobsError(422, "INVALID_INTERVIEW_TIME");
+        data.startsAt = startsAt;
+      }
+      if (input.interviewerIds !== undefined) {
+        const ids = (input.interviewerIds as string[]).map((id) => assertValidId(id));
+        if (new Set(ids).size !== ids.length) throw new PrismaJobsError(422, "INVALID_INTERVIEWER");
+        const count = await tx.organizationMembership.count({ where: { tenantId: organizationId, userId: { in: ids }, status: "active" } });
+        if (count !== ids.length) throw new PrismaJobsError(422, "INVALID_INTERVIEWER");
+        await tx.jobInterviewInterviewer.deleteMany({ where: { interviewId } });
+        if (ids.length) await tx.jobInterviewInterviewer.createMany({ data: ids.map((userId) => ({ interviewId, userId })) });
+      }
+      const updated = await tx.jobInterview.updateMany({ where: { id: interviewId, organizationId, updatedAt: current.updatedAt }, data });
+      if (updated.count !== 1) throw new PrismaJobsError(409, "INTERVIEW_CHANGED");
+      const interview = await tx.jobInterview.findUniqueOrThrow({ where: { id: interviewId } });
+      const app = await tx.jobApplication.findFirst({ where: { id: current.applicationId, organizationId }, select: { candidateId: true } });
+      const cancelled = interview.status === "CANCELLED";
+      if (app) await this.notifyUser(tx, app.candidateId, actorId, cancelled ? "interview_cancelled" : "interview_rescheduled", interviewId, `interview:${interviewId}:${interview.updatedAt.getTime()}`);
+      await tx.auditEvent.create({ data: { tenantId: organizationId, actorId, action: cancelled ? "jobs.interview.cancelled" : "jobs.interview.updated", resourceType: "jobInterview", resourceId: interviewId, requestId, occurredAt: new Date() } });
+      return interview;
     });
   }
 

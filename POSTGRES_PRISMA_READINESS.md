@@ -1,5 +1,7 @@
 # LearnSphere — PostgreSQL & Prisma Readiness Matrix
 
+> **Historical migration record.** The migration and runtime status statements below describe earlier checkpoints and are superseded. Current application persistence uses Prisma/PostgreSQL; MongoDB/Mongoose source, tests, configuration, and dependencies have been removed. See `README.md` and `docs/architecture/technology-decisions.md` for current setup.
+
 **Updated:** 2026-12-14 (Sprint Day 11)
 **Target:** Migrate primary runtime persistence from MongoDB/Mongoose (`47` models) to Neon PostgreSQL + Prisma (`49` models, `38` enums) incrementally without data loss, split-brain writes, or security regressions.
 

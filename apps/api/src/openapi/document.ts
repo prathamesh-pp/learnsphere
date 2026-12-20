@@ -5,7 +5,7 @@ import { createCourseSchema, updateCourseSchema, createLessonSchema, lessonSchem
 import { uploadGrantSchema } from "../validators/media.validators.js";
 import { assessmentInputSchema, answerInputSchema, finalizeGradeSchema, gradeAnswerSchema, questionInputSchema, updateAssessmentSchema, updateQuestionSchema } from "../validators/assessment.validators.js";
 import { certificateIssueSchema, certificateRevocationSchema, certificateSettingsSchema, completionPolicySchema } from "../validators/certificate.validators.js";
-import { cartItemSchema, checkoutOrderSchema, checkoutVerifySchema, couponCreateSchema, couponQuoteSchema, couponStatusSchema, refundRequestSchema } from "../validators/payment.validators.js";
+import { cartItemSchema, checkoutOrderSchema, checkoutVerifySchema, couponCreateSchema, couponQuoteSchema, couponStatusSchema, pendingOrderReservationReleaseSchema, refundRequestSchema } from "../validators/payment.validators.js";
 import { commentSchema, communitySchema, connectionResponseSchema, conversationSchema, membershipResponseSchema, messageSchema, notificationPreferencesSchema, postSchema, profileSchema, reportSchema } from "../validators/community.validators.js";
 import { applicationNoteSchema, applicationSchema, applicationStatusSchema, careerProfileSchema, companyProfileSchema, interviewSchema, interviewUpdateSchema, jobListingSchema, listingActionSchema, listingSearchSchema, moderationSchema } from "../modules/jobs/jobs.validators.js";
 
@@ -104,6 +104,7 @@ add("post", "/admin/coupons", "Create a platform coupon", "Payments", { permissi
 add("patch", "/admin/coupons/{couponId}", "Activate or deactivate a coupon", "Payments", { permission: "payments.manage", body: "CouponStatus" });
 add("post", "/admin/refunds/{refundId}/process", "Initiate a provider refund", "Payments", { permission: "payments.manage", description: "Marks the request pending provider settlement; success is recorded only from a verified provider webhook." });
 add("post", "/admin/refunds/{refundId}/reject", "Reject a refund request", "Payments", { permission: "payments.manage", body: "RefundRequest" });
+add("post", "/admin/orders/{orderId}/release-reservation", "Release a confirmed terminal payment reservation", "Payments", { permission: "payments.manage", mfa: "Recent MFA required for this sensitive action.", body: "PendingOrderReservationRelease", description: "Requires an operator to confirm terminal provider status out of band and submit an evidence reference. A payment.failed event alone does not release the reservation." });
 
 add("get", "/courses/{courseId}/completion", "Get course completion status", "Certificates");
 add("get", "/certificates/me", "List my certificates", "Certificates");
@@ -139,7 +140,7 @@ add("get", "/conversations/{conversationId}/messages", "List messages in a conve
 add("get", "/notifications", "List my notifications", "Community"); add("post", "/notifications/{notificationId}/read", "Mark a notification as read", "Community"); add("post", "/notifications/read-all", "Mark all my notifications as read", "Community"); add("get", "/notifications/preferences", "Read my notification preferences", "Community"); add("put", "/notifications/preferences", "Update my notification preferences", "Community", { body: "NotificationPreferences" }); add("post", "/social/reports", "Report social content or a member", "Moderation", { body: "SocialReport", success: 201, rateLimit: "5 requests per minute per source IP, in this process." });
 
 add("get", "/career/profile", "Read my career profile", "Jobs"); add("put", "/career/profile", "Update my career profile", "Jobs", { body: "CareerProfile" });
-add("get", "/jobs", "Search published jobs and internships", "Jobs", { query: "JobSearch" }); add("get", "/jobs/{jobId}", "Read a published job listing", "Jobs"); add("get", "/jobs/saved", "List saved jobs", "Jobs"); add("post", "/jobs/{jobId}/save", "Save a job listing", "Jobs", { success: 201 }); add("delete", "/jobs/{jobId}/save", "Unsave a job listing", "Jobs", { success: 204 }); add("post", "/jobs/{jobId}/applications", "Apply to an open listing", "Jobs", { body: "JobApplication", success: 201, rateLimit: "10 applications per minute per source IP, in this process." });
+add("get", "/jobs", "Search published jobs and internships", "Jobs", { auth: false, query: "JobSearch" }); add("get", "/jobs/{jobId}", "Read a published job listing", "Jobs", { auth: false }); add("get", "/jobs/saved", "List saved jobs", "Jobs"); add("post", "/jobs/{jobId}/save", "Save a job listing", "Jobs", { success: 201 }); add("delete", "/jobs/{jobId}/save", "Unsave a job listing", "Jobs", { success: 204 }); add("post", "/jobs/{jobId}/applications", "Apply to an open listing", "Jobs", { body: "JobApplication", success: 201, rateLimit: "10 applications per minute per source IP, in this process." });
 add("get", "/applications/me", "List my applications", "Jobs"); add("post", "/applications/{applicationId}/withdraw", "Withdraw an eligible application", "Jobs"); add("get", "/applications/{applicationId}/events", "Read candidate-visible application history", "Jobs"); add("get", "/applications/{applicationId}/interviews", "List candidate-visible interviews", "Jobs");
 add("get", "/organizations/{organizationId}/recruitment/company", "Read company recruitment profile", "Jobs", { permission: "jobs.read" }); add("put", "/organizations/{organizationId}/recruitment/company", "Update company recruitment profile", "Jobs", { permission: "company.profile.manage", body: "JobCompanyProfile" });
 add("get", "/organizations/{organizationId}/recruitment/jobs", "List organization job listings", "Jobs", { permission: "jobs.read" }); add("post", "/organizations/{organizationId}/recruitment/jobs", "Create a draft job listing", "Jobs", { permission: "jobs.manage", body: "JobListing", success: 201 }); add("patch", "/organizations/{organizationId}/recruitment/jobs/{jobId}", "Update an editable job listing", "Jobs", { permission: "jobs.manage", body: "JobListing" }); add("post", "/organizations/{organizationId}/recruitment/jobs/{jobId}/duplicate", "Duplicate a listing into a new draft", "Jobs", { permission: "jobs.manage", success: 201 }); add("post", "/organizations/{organizationId}/recruitment/jobs/{jobId}/actions", "Change listing lifecycle state", "Jobs", { permission: "jobs.manage", body: "JobListingAction" }); add("delete", "/organizations/{organizationId}/recruitment/jobs/{jobId}", "Delete a draft listing", "Jobs", { permission: "jobs.manage", success: 204 });
@@ -171,7 +172,7 @@ add("post", "/courses/{courseId}/assessments/{assessmentId}/attempts/{attemptId}
 
 add("get", "/api/health", "Liveness check", "Health", { auth: false, success: 200, responseKind: "health", description: "Compatibility liveness endpoint." });
 add("get", "/health/live", "Liveness check", "Health", { auth: false, success: 200, responseKind: "health" });
-add("get", "/health/ready", "Readiness check", "Health", { auth: false, success: 200, responseKind: "health", description: "Returns 503 when MongoDB is unavailable or lacks required transaction/index readiness." });
+add("get", "/health/ready", "Readiness check", "Health", { auth: false, success: 200, responseKind: "health", description: "Returns 503 when PostgreSQL is unavailable." });
 
 const zodSchemas: Record<string, z.ZodType> = {
   Registration: registrationSchema,
@@ -204,6 +205,7 @@ const zodSchemas: Record<string, z.ZodType> = {
   CouponCreate: couponCreateSchema,
   CouponStatus: couponStatusSchema,
   RefundRequest: refundRequestSchema,
+  PendingOrderReservationRelease: pendingOrderReservationReleaseSchema,
   CursorQuery: cursorQuerySchema,
   UploadGrant: uploadGrantSchema,
   AssessmentInput: assessmentInputSchema,
@@ -361,8 +363,8 @@ export const openApiDocument = {
       ErrorEnvelope: { type: "object", properties: { error: { type: "object", properties: { code: { type: "string" }, message: { type: "string" } }, required: ["code", "message"], additionalProperties: false } }, required: ["error"], additionalProperties: false, examples: [{ error: { code: "VALIDATION_ERROR", message: "Request input is invalid." } }] },
       DataEnvelope: { type: "object", properties: { data: { type: "object", additionalProperties: true } }, required: ["data"], additionalProperties: false },
       HealthLive: { type: "object", properties: { status: { type: "string", const: "ok" } }, required: ["status"], additionalProperties: false, examples: [{ status: "ok" }] },
-      HealthReady: { type: "object", properties: { status: { type: "string", const: "ready" }, dependencies: { type: "object", properties: { mongodb: { type: "string", const: "ready" } }, required: ["mongodb"], additionalProperties: false } }, required: ["status", "dependencies"], additionalProperties: false, examples: [{ status: "ready", dependencies: { mongodb: "ready" } }] },
-      HealthUnavailable: { type: "object", properties: { status: { type: "string", const: "not_ready" }, dependencies: { type: "object", properties: { mongodb: { type: "string", const: "unavailable" } }, required: ["mongodb"], additionalProperties: false } }, required: ["status", "dependencies"], additionalProperties: false, examples: [{ status: "not_ready", dependencies: { mongodb: "unavailable" } }] },
+      HealthReady: { type: "object", properties: { status: { type: "string", const: "ready" }, dependencies: { type: "object", properties: { postgresql: { type: "string", const: "ready" } }, required: ["postgresql"], additionalProperties: false } }, required: ["status", "dependencies"], additionalProperties: false, examples: [{ status: "ready", dependencies: { postgresql: "ready" } }] },
+      HealthUnavailable: { type: "object", properties: { status: { type: "string", const: "not_ready" }, dependencies: { type: "object", properties: { postgresql: { type: "string", const: "unavailable" } }, required: ["postgresql"], additionalProperties: false } }, required: ["status", "dependencies"], additionalProperties: false, examples: [{ status: "not_ready", dependencies: { postgresql: "unavailable" } }] },
     },
   },
   security: [],

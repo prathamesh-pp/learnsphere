@@ -4,17 +4,16 @@ import { ConfigurationError, loadConfig } from "../src/config/env.js";
 
 const validEnvironment: NodeJS.ProcessEnv = {
   NODE_ENV: "test",
-  MONGODB_URI: "mongodb://127.0.0.1:27017/lms_platform_test",
+  DATABASE_URL: "postgresql://test:test@127.0.0.1:5432/lms_platform_test",
   WEB_ORIGIN: "http://localhost:5173",
   MFA_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64url"),
 };
 
-test("loads safe defaults and validates the MongoDB URI and web origin", () => {
+test("loads safe defaults and validates the PostgreSQL URL and web origin", () => {
   const config = loadConfig(validEnvironment);
 
   assert.equal(config.nodeEnv, "test");
   assert.equal(config.apiPort, 4000);
-  assert.equal(config.mongoServerSelectionTimeoutMs, 5000);
   assert.equal(config.mediaStorageProvider, "unconfigured");
   assert.equal(config.cloudinaryPrivateDeliveryVerified, false);
   assert.equal(config.paymentsEnabled, false);
@@ -40,20 +39,20 @@ test("payments are disabled by default and expose test credentials only when exp
 });
 
 test("rejects malformed values without including secret values in the error", () => {
-  const configValue = "mongodb://user:private-password@localhost:27017/lms";
+  const configValue = "postgresql://user:private-password@localhost:5432/lms";
 
   assert.throws(
     () => loadConfig({
       ...validEnvironment,
       API_PORT: "not-a-port",
-      MONGODB_URI: configValue,
+      DATABASE_URL: configValue,
       WEB_ORIGIN: "http://localhost:5173/path",
     }),
     (error: unknown) => {
       assert.ok(error instanceof ConfigurationError);
       assert.match(error.message, /API_PORT/);
       assert.match(error.message, /WEB_ORIGIN/);
-      assert.doesNotMatch(error.message, /private-password|localhost:27017/);
+      assert.doesNotMatch(error.message, /private-password|localhost:5432/);
       return true;
     },
   );

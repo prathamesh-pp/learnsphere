@@ -19,17 +19,17 @@ LearnSphere is a full-stack learning management system with organization-scoped 
 - Idempotent certificates with immutable learner/course/issuer snapshots, audited issuance and revocation, student collection, on-demand A4 landscape PDFs, QR verification, and a public verification page.
 - Organization-scoped certificate overview, issuer display settings, and certificate audit history. Public verification is rate-limited in-process; use a shared limiter before running multiple API instances.
 - Structured rich-text lessons, HTTPS learning links, server-limited external video playback, and optional Cloudinary-backed private video/PDF/resource uploads. Media fails closed until Cloudinary is configured; private delivery stays disabled until the account's real video and raw-file smoke tests are confirmed.
-- API and frontend tests, including isolated MongoDB replica-set integration tests.
+- API and frontend tests, with PostgreSQL integration tests guarded for an isolated local test database.
 
 Automated payouts, cohorts, live classes, and advanced analytics are not implemented. Purchase receipts are downloadable PDFs but are not tax invoices; moderated ratings are not included. Certificate QR rendering supports verification URLs up to 75 UTF-8 bytes. Assessment integrity uses server-side enrollment, attempt, deadline, and grading checks; it is not a proctoring system and cannot prevent off-platform collaboration or capture.
 
 ## Technology
 
-TypeScript, React, Vite, Redux Toolkit Query, Node.js, Express, MongoDB/Mongoose, Zod, and npm workspaces. See [technology decisions](docs/architecture/technology-decisions.md) for why MongoDB remains primary and what is deferred.
+TypeScript, React, Vite, Redux Toolkit Query, Node.js, Express, PostgreSQL, Prisma, Zod, and npm workspaces. See [technology decisions](docs/architecture/technology-decisions.md) for current architecture and historical migration context.
 
 ## Repository layout
 
-- `apps/api` — Express API, MongoDB models, authorization, and API tests.
+- `apps/api` — Express API, Prisma persistence, authorization, and API tests.
 - `apps/web` — React application and frontend tests.
 - `packages/shared` — shared TypeScript package.
 - `docs/architecture` — product, architecture, API, data, and UI documentation.
@@ -39,7 +39,7 @@ TypeScript, React, Vite, Redux Toolkit Query, Node.js, Express, MongoDB/Mongoose
 ## Requirements
 
 - Node.js 20 or newer and npm.
-- MongoDB 4.2 or newer on a writable replica set. Transactions are used by the API.
+- PostgreSQL 16 or newer. Prisma migrations define the application schema.
 
 ## Local setup
 
@@ -49,7 +49,7 @@ TypeScript, React, Vite, Redux Toolkit Query, Node.js, Express, MongoDB/Mongoose
    npm ci
    ```
 
-2. Copy `.env.example` to `apps/api/.env` and set `MONGODB_URI` to your local replica-set database. In PowerShell, use `Copy-Item .env.example apps/api/.env`. Start the local replica set using the instructions below before launching the API. Generate a unique MFA key:
+2. Copy `.env.example` to `apps/api/.env` and set `DATABASE_URL` to your local PostgreSQL database. In PowerShell, use `Copy-Item .env.example apps/api/.env`. Apply the Prisma migrations to a newly created local development database before launching the API. Generate a unique MFA key:
 
    ```sh
    node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
@@ -77,15 +77,14 @@ Run from the repository root:
 | `npm run build` | Build shared package, web app, and API |
 | `npm run typecheck` | Typecheck shared package, API, and web app |
 | `npm test` | Run API unit and HTTP tests |
-| `npm run test:integration:mongo` | Run MongoDB integration tests against an isolated local replica set |
 | `npm run test:integration:postgres:all` | Run all PostgreSQL integration tests against the isolated local PostgreSQL database |
-| `npm run test:integration` | Run all API integration tests; requires both MongoDB and PostgreSQL test databases |
+| `npm run test:integration` | Run PostgreSQL integration tests against the isolated local PostgreSQL database |
 | `npm run test --workspace @lms/web` | Run frontend tests |
 | `npm run openapi:generate` | Generate `docs/architecture/openapi.json` from the current Zod schemas and route contract |
 | `npm run openapi:check` | Validate the OpenAPI structure, route coverage, and generated artifact freshness |
 | `npm run verify` | Run typechecks, API and frontend tests, OpenAPI checks, production builds, and `git diff --check` |
 
-MongoDB integration tests require `LMS_INTEGRATION_MONGODB_URI` pointing to a loopback MongoDB replica set and the dedicated `learnsphere_phase2_test` database. The replica set must have a writable primary. Run only these suites with `npm run test:integration:mongo`. Tests use uniquely scoped fixtures, clean up their records, and do not drop the database or collections. CI provisions MongoDB 8, polls for readiness and a primary, prints container diagnostics on failure, and removes the container even if tests fail.
+The application and supported test suites use PostgreSQL through Prisma. PostgreSQL integration tests require the documented isolated local test database; no MongoDB runtime, test database, or Mongoose dependency is used.
 
 ## Architecture and operations
 
@@ -96,42 +95,13 @@ MongoDB integration tests require `LMS_INTEGRATION_MONGODB_URI` pointing to a lo
 - [Environment configuration and deployment limits](docs/architecture/environment.md)
 - [Implementation roadmap](docs/architecture/implementation-roadmap.md)
 
-The API's rate limiter is process-local. Before running multiple API instances, replace it with a shared atomic store and test its outage behavior. No Redis service is currently required. The deployment must provide a transaction-capable MongoDB replica set; a standalone MongoDB server is not supported.
+The API's rate limiter is process-local. Before running multiple API instances, replace it with a shared atomic store and test its outage behavior. No Redis service is currently required. The deployment must provide PostgreSQL with connectivity suitable for Prisma transactions.
 
 ## OpenAPI reference
 
 Run `npm run openapi:generate` after changing routes or Zod request schemas. Run `npm run openapi:check` to catch stale output and invalid or undocumented routes. While `NODE_ENV` is not `production`, the API serves the interactive request explorer at [http://localhost:4000/api/docs](http://localhost:4000/api/docs) and the generated contract at [http://localhost:4000/api/openapi.json](http://localhost:4000/api/openapi.json). The explorer uses the current browser session and fetches CSRF tokens for unsafe authenticated requests. Never paste real passwords or provider credentials into example requests.
 
 The contract uses Zod's JSON Schema conversion for request bodies and query filters. Response payloads retain the API's current `data` or `error` envelopes; where a response model is not defined in the code, the spec describes the envelope without inventing resource fields.
-
-## Local MongoDB replica set for integration tests
-
-The integration suite only accepts `localhost`/loopback MongoDB and the dedicated `learnsphere_phase2_test` database. Start Docker Desktop, then run these commands in PowerShell:
-
-```powershell
-docker run -d --name learnsphere-mongo -p 27017:27017 mongo:8.0 mongod --replSet rs0 --bind_ip_all
-$ready = $false
-for ($attempt = 0; $attempt -lt 60; $attempt++) {
-  $ping = docker exec learnsphere-mongo mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok' 2>$null
-  if ($LASTEXITCODE -eq 0 -and $ping -eq "1") { $ready = $true; break }
-  Start-Sleep -Seconds 2
-}
-if (-not $ready) { docker logs learnsphere-mongo; throw "MongoDB did not become reachable." }
-docker exec learnsphere-mongo mongosh --quiet --eval 'try { rs.status(); } catch (error) { if (error.code === 94) rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "127.0.0.1:27017" }] }); else throw error; }'
-$primary = "false"
-for ($attempt = 0; $attempt -lt 30; $attempt++) {
-  $primary = docker exec learnsphere-mongo mongosh --quiet --eval 'db.hello().isWritablePrimary'
-  if ($primary -eq "true") { break }
-  Start-Sleep -Seconds 2
-}
-if ($primary -ne "true") { docker logs learnsphere-mongo; throw "MongoDB did not elect a writable primary." }
-$env:LMS_INTEGRATION_MONGODB_URI = "mongodb://127.0.0.1:27017/learnsphere_phase2_test?replicaSet=rs0"
-npm run test:integration:mongo
-docker rm -f learnsphere-mongo
-Remove-Item Env:LMS_INTEGRATION_MONGODB_URI
-```
-
-Integration tests use real transactions and concurrency against MongoDB; they are intentionally separate from `npm run verify`. On failure, inspect `docker logs learnsphere-mongo` before cleanup.
 
 ## Local PostgreSQL integration tests
 
@@ -148,11 +118,11 @@ npm run test:integration:postgres:all
 Remove-Item Env:PG_IDENTITY_TEST_URL, Env:PG_ORGANIZATION_TEST_URL, Env:PG_COURSE_TEST_URL
 ```
 
-The root command builds `@lms/shared` and generates Prisma Client before running the four PostgreSQL suites. Run these suites separately from MongoDB with `npm run test:integration:postgres:all`; the generic `npm run test:integration` command runs both database families and therefore requires both sets of test services and environment variables.
+The root command builds `@lms/shared` and generates Prisma Client before running the PostgreSQL suites. The isolation helper rejects any database outside the explicitly named loopback test database.
 
 ## Optional providers and deployment limits
 
-Cloudinary is optional and configured only through API environment variables. Keep protected delivery disabled until the account-specific media checks in [Cloudinary setup](docs/media/cloudinary.md) pass. Account recovery/email and payments are not configured. Production deployment needs HTTPS, a transaction-capable MongoDB replica set, managed secrets, backups and restore drills. Free hosting plans vary and can impose sleeping processes, storage, connection, bandwidth, or egress limits; this repository provisions no hosting and guarantees no provider's free tier.
+Cloudinary is optional and configured only through API environment variables. Keep protected delivery disabled until the account-specific media checks in [Cloudinary setup](docs/media/cloudinary.md) pass. Account recovery email uses an optional Resend integration and is not delivered unless `RESEND_API_KEY` is configured; production also needs a sender verified with Resend. Payments remain disabled by default and limited to Razorpay test mode. Production deployment needs HTTPS, PostgreSQL, managed secrets, backups and restore drills. Free hosting plans vary and can impose sleeping processes, storage, connection, bandwidth, or egress limits; this repository provisions no hosting and guarantees no provider's free tier.
 
 ## Implementation status
 

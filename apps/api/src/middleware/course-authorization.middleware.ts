@@ -1,53 +1,42 @@
 import type { RequestHandler } from "express";
-import { Types } from "mongoose";
-import { CourseModel } from "../models/course.model.js";
-import { OrganizationMembershipModel } from "../models/organization-membership.model.js";
-import { OrganizationModel } from "../models/organization.model.js";
-import { UserCredentialModel } from "../models/user-credential.model.js";
-import { rolesAllow } from "../services/organization.service.js";
+import { prismaServices } from "../services/prisma-runtime.js";
+import { rolesAllow } from "../authorization/organization-policy.js";
 import type { AppConfig } from "../config/env.js";
 
+const validId = (value: string) => /^[a-f\d]{24}$/i.test(value);
+const denied = (response: import("express").Response, status: number, code: string) => response.status(status).json({ error: { code, message: code === "NOT_FOUND" ? "The requested resource was not found." : code === "MFA_REQUIRED" ? "Recent multi-factor verification is required." : "Authorization is temporarily unavailable." } });
 export function requireManagedCourse(config: AppConfig, sensitive = false): RequestHandler {
   return async (request, response, next) => {
-    const actor = request.authContext?.userId;
-    const rawCourseId = String(request.params.courseId ?? "");
-    if (!actor) { response.status(401).json({ error: { code: "UNAUTHENTICATED", message: "Authentication is required." } }); return; }
-    if (!Types.ObjectId.isValid(rawCourseId)) { response.status(404).json({ error: { code: "NOT_FOUND", message: "The requested resource was not found." } }); return; }
+    const actor = request.authContext?.userId; const courseId = String(request.params.courseId ?? "");
+    if (!actor) { denied(response, 401, "UNAUTHENTICATED"); return; }
+    if (!validId(courseId)) { denied(response, 404, "NOT_FOUND"); return; }
     try {
-      const course = await CourseModel.findOne({ _id: new Types.ObjectId(rawCourseId), ownerScope: "organization" }).select("tenantId ownerId").lean();
-      if (!course?.tenantId) { response.status(404).json({ error: { code: "NOT_FOUND", message: "The requested resource was not found." } }); return; }
-      const [organization, member] = await Promise.all([
-        OrganizationModel.exists({ _id: course.tenantId, status: "active" }),
-        OrganizationMembershipModel.findOne({ tenantId: course.tenantId, userId: new Types.ObjectId(actor), status: "active" }).select("roles").lean(),
-      ]);
-      if (!organization || !member) { response.status(404).json({ error: { code: "NOT_FOUND", message: "The requested resource was not found." } }); return; }
-      const isAdmin = rolesAllow(member.roles, "course.manage");
-      const ownsCourse = course.ownerId.equals(new Types.ObjectId(actor)) && rolesAllow(member.roles, "course.manage.own");
-      if (!isAdmin && !ownsCourse) { response.status(404).json({ error: { code: "NOT_FOUND", message: "The requested resource was not found." } }); return; }
-      if (isAdmin) {
-        const context = request.authContext!; const now = Date.now(); const verifiedAt = context.mfaVerifiedAt?.getTime();
-        const maxAge = sensitive ? config.platformAdminSensitiveMfaMaxAgeSeconds : config.platformAdminMfaMaxAgeSeconds;
-        if (!context.mfaVerified || verifiedAt === undefined || verifiedAt > now || now - verifiedAt > maxAge * 1000) { response.status(403).json({ error: { code: "MFA_REQUIRED", message: "Recent multi-factor verification is required." } }); return; }
-        const configured = await UserCredentialModel.exists({ userId: actor, mfaEnabled: true, totpSecretEncrypted: { $type: "string", $ne: "" } });
-        if (!configured) { response.status(403).json({ error: { code: "MFA_REQUIRED", message: "Recent multi-factor verification is required." } }); return; }
+      const { prisma, identity } = prismaServices(config);
+      const course = await prisma.course.findFirst({ where: { id: courseId, ownerScope: "organization" }, select: { tenantId: true, ownerId: true } });
+      if (!course?.tenantId) { denied(response, 404, "NOT_FOUND"); return; }
+      const member = await prisma.organizationMembership.findFirst({ where: { tenantId: course.tenantId, userId: actor, status: "active", organization: { status: "active" } }, include: { roleBindings: { select: { role: true } } } });
+      if (!member) { denied(response, 404, "NOT_FOUND"); return; }
+      const roles = member.roleBindings.map((r) => r.role); const admin = rolesAllow(roles, "course.manage"); const owns = course.ownerId === actor && rolesAllow(roles, "course.manage.own");
+      if (!admin && !owns) { denied(response, 404, "NOT_FOUND"); return; }
+      if (admin) {
+        const context = request.authContext!; const now = Date.now(); const verifiedAt = context.mfaVerifiedAt?.getTime(); const maxAge = sensitive ? config.platformAdminSensitiveMfaMaxAgeSeconds : config.platformAdminMfaMaxAgeSeconds;
+        if (!context.mfaVerified || verifiedAt === undefined || verifiedAt > now || now - verifiedAt > maxAge * 1000 || !await identity.mfaEnabled(actor)) { denied(response, 403, "MFA_REQUIRED"); return; }
       }
       next();
-    } catch { response.status(503).json({ error: { code: "AUTHORIZATION_UNAVAILABLE", message: "Authorization is temporarily unavailable." } }); }
+    } catch { denied(response, 503, "AUTHORIZATION_UNAVAILABLE"); }
   };
 }
-
 export function requireManagedCourseList(config: AppConfig): RequestHandler {
   return async (request, response, next) => {
     const actor = request.authContext?.userId;
-    if (!actor) { response.status(401).json({ error: { code: "UNAUTHENTICATED", message: "Authentication is required." } }); return; }
+    if (!actor) { denied(response, 401, "UNAUTHENTICATED"); return; }
     try {
-      const memberships = await OrganizationMembershipModel.find({ userId: new Types.ObjectId(actor), status: "active", roles: { $in: ["ORGANIZATION_ADMIN", "COMPANY_ADMIN"] } }).select("roles").lean();
-      if (!memberships.some((member) => rolesAllow(member.roles, "course.manage"))) { next(); return; }
+      const { prisma, identity } = prismaServices(config);
+      const memberships = await prisma.organizationMembership.findMany({ where: { userId: actor, status: "active", organization: { status: "active" }, roleBindings: { some: { role: { in: ["ORGANIZATION_ADMIN", "COMPANY_ADMIN"] } } } }, include: { roleBindings: { select: { role: true } } } });
+      if (!memberships.some((member) => rolesAllow(member.roleBindings.map((r) => r.role), "course.manage"))) { next(); return; }
       const context = request.authContext!; const now = Date.now(); const verifiedAt = context.mfaVerifiedAt?.getTime();
-      if (!context.mfaVerified || verifiedAt === undefined || verifiedAt > now || now - verifiedAt > config.platformAdminMfaMaxAgeSeconds * 1000) { response.status(403).json({ error: { code: "MFA_REQUIRED", message: "Recent multi-factor verification is required." } }); return; }
-      const configured = await UserCredentialModel.exists({ userId: actor, mfaEnabled: true, totpSecretEncrypted: { $type: "string", $ne: "" } });
-      if (!configured) { response.status(403).json({ error: { code: "MFA_REQUIRED", message: "Recent multi-factor verification is required." } }); return; }
+      if (!context.mfaVerified || verifiedAt === undefined || verifiedAt > now || now - verifiedAt > config.platformAdminMfaMaxAgeSeconds * 1000 || !await identity.mfaEnabled(actor)) { denied(response, 403, "MFA_REQUIRED"); return; }
       next();
-    } catch { response.status(503).json({ error: { code: "AUTHORIZATION_UNAVAILABLE", message: "Authorization is temporarily unavailable." } }); }
+    } catch { denied(response, 503, "AUTHORIZATION_UNAVAILABLE"); }
   };
 }

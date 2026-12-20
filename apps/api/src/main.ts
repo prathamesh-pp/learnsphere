@@ -2,7 +2,7 @@ import "dotenv/config";
 import { ConfigurationError, loadConfig } from "./config/env.js";
 import { startServer, StartupInterruptedError } from "./server.js";
 import { configurePrivateAssetStorage } from "./services/private-asset-storage.service.js";
-import { reconcilePendingMediaCleanup } from "./services/media.service.js";
+import { prismaServices } from "./services/prisma-runtime.js";
 
 async function main(): Promise<void> {
   const shutdownController = new AbortController();
@@ -32,6 +32,7 @@ async function main(): Promise<void> {
     configurePrivateAssetStorage(config);
     runningApi = await startServer(config, { signal: shutdownController.signal });
     if (config.mediaStorageProvider === "cloudinary") {
+      const reconcilePendingMediaCleanup = () => prismaServices(config).media.reconcilePendingMediaCleanup();
       mediaCleanupTimer = setInterval(() => { void reconcilePendingMediaCleanup().catch(() => console.error("Media cleanup could not complete.")); }, 15 * 60_000);
       mediaCleanupTimer.unref();
       void reconcilePendingMediaCleanup().catch(() => console.error("Media cleanup could not complete."));
@@ -51,7 +52,7 @@ async function main(): Promise<void> {
     if (error instanceof ConfigurationError) {
       console.error(error.message);
     } else {
-      console.error("API startup failed. Check the API configuration and MongoDB availability.");
+      console.error("API startup failed. Check the API configuration and PostgreSQL availability.");
     }
     process.exitCode = 1;
   }

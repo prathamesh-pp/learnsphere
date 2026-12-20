@@ -1,5 +1,7 @@
 # LearnSphere PostgreSQL Cutover Plan
 
+> **Historical audit.** This plan records a pre-cutover repository state and is retained for provenance. Its runtime inventory is superseded: the application route graph uses Prisma/PostgreSQL, and MongoDB/Mongoose source and tests have been removed.
+
 **Audit date:** 2026-12-14
 **Branch observed:** `FE` (tracking `origin/FE`)
 **Scope:** repository and local environment inspection only. No routes, database configuration, credentials, migrations, or databases were changed by this audit.

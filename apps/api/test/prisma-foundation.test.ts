@@ -10,7 +10,7 @@ import {
   PrismaInvalidRecoveryTokenError,
 } from "../src/services/prisma-identity.service.js";
 import { PrismaOrganizationError, PrismaOrganizationService } from "../src/services/prisma-organization.service.js";
-import { sha256 } from "../src/services/session.service.js";
+import { sha256 } from "../src/security/auth-crypto.js";
 
 const config = {
   webOrigin: "http://localhost:5173",
@@ -127,6 +127,61 @@ test("PrismaIdentityService handles duplicate registration, recovery token hashi
 
   // Reusing the same token fails
   await assert.rejects(() => service.resetPasswordWithToken(rawToken, "another-password-1234"), PrismaInvalidRecoveryTokenError);
+});
+
+test("Prisma identity cleanup is bounded, expiry-scoped, and clears stale MFA setup secrets", async () => {
+  const now = new Date("2026-12-15T12:00:00.000Z");
+  const findQueries: Array<{ where: Record<string, unknown>; take: number }> = [];
+  const deleteQueries: Array<{ where: Record<string, unknown> }> = [];
+  let mfaUpdate: { where: Record<string, unknown>; data: Record<string, unknown> } | undefined;
+  const fakePrisma = {
+    authSession: {
+      findMany: async ({ where, take }: { where: Record<string, unknown>; take: number }) => {
+        findQueries.push({ where, take });
+        return [{ id: "session-expired" }];
+      },
+      deleteMany: async ({ where }: { where: Record<string, unknown> }) => {
+        deleteQueries.push({ where });
+        return { count: 1 };
+      },
+    },
+    passwordResetToken: {
+      findMany: async ({ where, take }: { where: Record<string, unknown>; take: number }) => {
+        findQueries.push({ where, take });
+        return [{ id: "reset-expired" }];
+      },
+      deleteMany: async ({ where }: { where: Record<string, unknown> }) => {
+        deleteQueries.push({ where });
+        return { count: 1 };
+      },
+    },
+    userCredential: {
+      findMany: async ({ where, take }: { where: Record<string, unknown>; take: number }) => {
+        findQueries.push({ where, take });
+        return [{ id: "mfa-expired" }];
+      },
+      updateMany: async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+        mfaUpdate = { where, data };
+        return { count: 1 };
+      },
+    },
+  } as unknown as PrismaClient;
+
+  const result = await new PrismaIdentityService(fakePrisma, config).cleanupExpiredRecords(now);
+
+  assert.deepEqual(result, { deletedSessions: 1, deletedResetTokens: 1, clearedMfaSetups: 1 });
+  assert.equal(findQueries.length, 3);
+  assert.ok(findQueries.every((query) => query.take === 100));
+  assert.deepEqual(findQueries[0]?.where, { expiresAt: { lte: now } });
+  assert.deepEqual(findQueries[1]?.where, { expiresAt: { lte: now } });
+  assert.deepEqual(findQueries[2]?.where, { pendingTotpExpiresAt: { lte: now } });
+  assert.equal(deleteQueries.length, 2);
+  assert.ok(deleteQueries.every((query) => "expiresAt" in query.where));
+  assert.deepEqual(mfaUpdate?.data, {
+    pendingTotpSecretEncrypted: null,
+    pendingTotpSessionId: null,
+    pendingTotpExpiresAt: null,
+  });
 });
 
 test("PrismaOrganizationService enforces LAST_OWNER protection and role hierarchy", async () => {

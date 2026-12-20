@@ -3,7 +3,7 @@ import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
 import { PrismaCourseError, PrismaCourseService } from "../src/services/prisma-course.service.js";
 import { PrismaOrganizationError, PrismaOrganizationService } from "../src/services/prisma-organization.service.js";
-import { sha256 } from "../src/services/session.service.js";
+import { sha256 } from "../src/security/auth-crypto.js";
 
 test("PrismaOrganizationService acceptInvitation enforces email match, expiry, and atomic claim", async () => {
   const token = "invite-token-12345";
@@ -93,10 +93,11 @@ test("PrismaCourseService enforces course permissions, publish rules, anti-fraud
           : { id: "m-i", roleBindings: [{ role: "INSTRUCTOR" }] },
     },
     course: {
-      findFirst: async () => ({ id: "course-1", tenantId: "org-1", ownerId: "inst-1", status: "published", pricingMode: "FREE", sections: [] }),
+      findFirst: async () => ({ id: "course-1", tenantId: "org-1", ownerId: "inst-1", status: "draft", pricingMode: "FREE", sections: [] }),
     },
     lesson: {
       count: async () => 0,
+      findMany: async () => [],
       findFirst: async () => ({ id: "lesson-1", tenantId: "org-1", courseId: "course-1", contentType: "video", contentData: { durationSeconds: 100 }, estimatedDurationMinutes: 2, status: "published" }),
     },
     enrollment: {
@@ -113,7 +114,7 @@ test("PrismaCourseService enforces course permissions, publish rules, anti-fraud
     },
   };
 
-  const prisma = { $transaction: async (fn: (tx: typeof fakeTx) => Promise<unknown>) => fn(fakeTx) } as unknown as PrismaClient;
+  const prisma = { $transaction: async (fn: (tx: typeof fakeTx) => Promise<unknown>) => fn(fakeTx), enrollment: { findUnique: async () => null } } as unknown as PrismaClient;
   const service = new PrismaCourseService(prisma);
 
   // Student cannot create course
@@ -125,7 +126,7 @@ test("PrismaCourseService enforces course permissions, publish rules, anti-fraud
   // Cannot publish course with 0 lessons
   await assert.rejects(
     () => service.publishCourse("inst-1", "course-1", "req-2"),
-    (err: unknown) => err instanceof PrismaCourseError && err.code === "COURSE_HAS_NO_LESSONS",
+    (err: unknown) => err instanceof PrismaCourseError && err.status === 422 && err.code === "COURSE_REQUIRES_LESSONS",
   );
 
   // Anti-fraud video heartbeat: seeking directly to 95s after 10s elapsed credits <= 12.5s

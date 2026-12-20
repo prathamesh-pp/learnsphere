@@ -22,7 +22,7 @@ export function validateQuery(schema: ZodType, handler?: RequestHandler): Reques
       response.status(400).json(invalidInput);
       return;
     }
-    request.query = parsed.data as typeof request.query;
+    Object.defineProperty(request, "query", { configurable: true, enumerable: true, value: parsed.data });
     if (handler) handler(request, response, next);
     else next();
   };

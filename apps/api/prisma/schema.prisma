@@ -217,6 +217,12 @@ enum RefundStatus {
   REJECTED
 }
 
+enum CouponRedemptionStatus {
+  RESERVED
+  REDEEMED
+  RELEASED
+}
+
 enum WebhookProcessingResult {
   received
   processing
@@ -801,7 +807,7 @@ model MediaAsset {
   publicId            String            @unique @db.VarChar(255)
   tenantId            String            @db.VarChar(24)
   courseId            String            @db.VarChar(24)
-  lessonId            String            @db.VarChar(24)
+  lessonId            String?           @db.VarChar(24)
   uploaderId          String            @db.VarChar(24)
   intentId            String            @unique @db.VarChar(24)
   purpose             MediaPurpose
@@ -822,7 +828,7 @@ model MediaAsset {
   updatedAt           DateTime          @updatedAt @db.Timestamptz(3)
   tenant              Organization      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   course              Course            @relation(fields: [courseId], references: [id], onDelete: Restrict)
-  lesson              Lesson            @relation(fields: [lessonId], references: [id], onDelete: Restrict)
+  lesson              Lesson?           @relation(fields: [lessonId], references: [id], onDelete: SetNull)
   uploader            User              @relation(fields: [uploaderId], references: [id], onDelete: Restrict)
   intent              MediaUploadIntent @relation(fields: [intentId], references: [id], onDelete: Restrict)
 
@@ -834,7 +840,7 @@ model MediaUploadIntent {
   id                String            @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
   tenantId          String            @db.VarChar(24)
   courseId          String            @db.VarChar(24)
-  lessonId          String            @db.VarChar(24)
+  lessonId          String?           @db.VarChar(24)
   uploaderId        String            @db.VarChar(24)
   purpose           MediaPurpose
   resourceType      MediaResourceType
@@ -853,7 +859,7 @@ model MediaUploadIntent {
   updatedAt         DateTime          @updatedAt @db.Timestamptz(3)
   tenant            Organization      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   course            Course            @relation(fields: [courseId], references: [id], onDelete: Restrict)
-  lesson            Lesson            @relation(fields: [lessonId], references: [id], onDelete: Restrict)
+  lesson            Lesson?           @relation(fields: [lessonId], references: [id], onDelete: SetNull)
   uploader          User              @relation(fields: [uploaderId], references: [id], onDelete: Restrict)
   asset             MediaAsset?
 
@@ -1157,7 +1163,8 @@ model CouponRedemption {
   couponId   String   @db.VarChar(24)
   userId     String   @db.VarChar(24)
   orderId    String   @unique @db.VarChar(24)
-  redeemedAt DateTime @default(now()) @db.Timestamptz(3)
+  status     CouponRedemptionStatus?
+  redeemedAt DateTime? @db.Timestamptz(3)
   coupon     Coupon   @relation(fields: [couponId], references: [id], onDelete: Restrict)
   user       User     @relation(fields: [userId], references: [id], onDelete: Restrict)
   order      Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
@@ -1200,6 +1207,7 @@ model Order {
 model OrderItem {
   id                 String       @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
   orderId            String       @db.VarChar(24)
+  position           Int?
   courseId           String       @db.VarChar(24)
   tenantId           String       @db.VarChar(24)
   instructorId       String       @db.VarChar(24)
@@ -1215,6 +1223,7 @@ model OrderItem {
   tenant             Organization @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   instructor         User         @relation(fields: [instructorId], references: [id], onDelete: Restrict)
 
+  @@unique([orderId, position])
   @@index([courseId, orderId])
   @@map("order_items")
 }

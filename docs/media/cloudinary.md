@@ -4,7 +4,7 @@
 
 The API supports Cloudinary as the first implementation of `PrivateAssetStorageProvider`. `MEDIA_STORAGE_PROVIDER=unconfigured` remains the default and all media routes fail closed in that mode. Set Cloudinary configuration in the API process only; do not add these values to Vite variables, browser code, responses, logs, or Git.
 
-The API authorizes an upload against the current instructor membership, course ownership/management, draft course state, and an existing lesson with a matching media type. It writes a single-use upload intent with a random public ID, then streams the file through the authenticated API to the Cloudinary Node SDK. The SDK signs its provider request server-side. The browser receives only an API upload path and limits. Upload response signatures and Admin API metadata are checked before the asset and lesson reference are committed in a MongoDB transaction.
+The API authorizes an upload against the current instructor membership, course ownership/management, draft course state, and an existing lesson with a matching media type. It writes a single-use upload intent with a random public ID, then streams the file through the authenticated API to the Cloudinary Node SDK. The SDK signs its provider request server-side. The browser receives only an API upload path and limits. Upload response signatures and Admin API metadata are checked before the asset and lesson reference are committed in a PostgreSQL transaction through Prisma.
 
 Limits are enforced in the API and again against provider metadata:
 
@@ -35,7 +35,7 @@ Only the cloud name, API key, and API Secret are account-specific values. Keep t
 ## Routes
 
 - `POST /api/v1/instructor/courses/:courseId/lessons/:lessonId/media-upload-grants` creates a lesson-bound intent; existing managed-course and sensitive-action guards remain in place.
-- `PUT /api/v1/instructor/courses/:courseId/lessons/:lessonId/media-upload-intents/:intentId/content` streams raw file bytes. The API checks declared and actual stream lengths and content type, uploads server-side, verifies provider response signature and metadata, and returns success only after the MongoDB transaction attaches a ready asset.
+- `PUT /api/v1/instructor/courses/:courseId/lessons/:lessonId/media-upload-intents/:intentId/content` streams raw file bytes. The API checks declared and actual stream lengths and content type, uploads server-side, verifies provider response signature and metadata, and returns success only after the PostgreSQL transaction attaches a ready asset.
 - `GET /api/v1/courses/:courseId/lessons/:lessonId/media-assets/:assetId/access?disposition=inline|attachment` checks current learner access and returns a five-minute signed private-download grant.
 - `DELETE /api/v1/instructor/courses/:courseId/lessons/:lessonId/media-assets/:assetId` marks the asset unavailable first and then requests provider deletion. Lesson deletion also marks linked assets for cleanup.
 
@@ -53,7 +53,7 @@ Do not put account credentials in a prompt, test report, browser environment, or
 6. Before publishing the test course, call the instructor asset deletion endpoint with an authenticated instructor session and CSRF token. Verify the asset becomes unavailable, Cloudinary deletion succeeds, and a repeat delivery request is denied. Also verify lesson deletion schedules linked provider cleanup.
 7. Inspect Cloudinary usage after the test and record credit consumption. Only after both private video and raw PDF/resource cases pass should the operator set `CLOUDINARY_PRIVATE_DELIVERY_VERIFIED=true` and restart the API. If any provider behavior is unavailable on the account, leave the flag false; do not replace it with public delivery.
 
-The automated unit and MongoDB tests use a clearly identified mock provider and do not verify Cloudinary account behavior. No real upload, private delivery, expiration, or provider deletion is claimed by those tests.
+The automated unit tests use a clearly identified mock provider and do not verify Cloudinary account behavior. No real upload, private delivery, expiration, or provider deletion is claimed by those tests. PostgreSQL integration verification remains subject to the isolated-database guard.
 
 ## Free-plan limitations and operational boundaries
 
