@@ -1,5 +1,7 @@
 # PostgreSQL migration inventory and model mapping
 
+**Historical migration record:** The dated status statements below record migration planning checkpoints from 2026-11-30 and 2026-12-15. They are not current runtime status. The current application uses PostgreSQL through Prisma; see [system architecture](system-architecture.md). This inventory is retained as historical mapping and implementation rationale.
+
 **Status:** Phase A complete; Phase B foundation in progress, 2026-11-30. The Prisma schema, generated initial migration, and shared Prisma client are additive foundations only. Runtime services, data import, PostgreSQL integration tests, CI, and production cutover have not been migrated or verified.
 
 ## Current milestone checkpoint — 2026-11-30
@@ -15,6 +17,17 @@
 1. Implement and test a single Prisma identity repository/service boundary, including password, session rotation/revocation, CSRF, TOTP replay prevention, single-use recovery codes, and platform-admin MFA freshness.
 2. Add PostgreSQL integration tests for that boundary against an isolated database, then port auth middleware/controllers and wire the Prisma connection/readiness/shutdown lifecycle atomically.
 3. Only after successful identity verification, choose and document a deployment/data-import cutover; keep MongoDB as the sole active primary until then.
+
+## Current implementation checkpoint — 2026-12-15
+
+- Extracted the organization role policy to a persistence-neutral module and removed Prisma service imports from Mongo-backed business services. The remaining imports from `prisma-*` services are database-neutral crypto, email, storage, and payment-provider modules; no Mongoose model/service import remains in those service files.
+- `PrismaJobsService.listListings` now uses the same weighted `simple` tsvector expression as `joblistings_search_idx`, matching title, skills, and description. It ranks by relevance with stable cursor pagination and retains the existing filters. A PostgreSQL integration test covers field matching, ranking, filtering, and pagination; it has not been run against a database.
+- `OrderItem.position` and a unique `(orderId, position)` index were added additively. New orders persist cart order and all Prisma order reads sort by position with a stable ID tie-breaker. The new column is nullable for existing rows; any legacy rows without a position require an explicit source-order backfill during data import because their original array order cannot be inferred from PostgreSQL.
+- `CouponRedemption` now has a nullable lifecycle status for backward compatibility. New orders create `RESERVED` or `REDEEMED` records; captures redeem reservations; manual release checks a live platform grant, `payments.manage`, configured recent MFA, an active session, and explicit terminal-provider evidence. The release transaction updates the payment, order, reservation, coupon counter, and audit event atomically. Legacy null-status reservations remain capacity-consuming and can only be released when their order is still pending.
+- PostgreSQL webhook claims now use a conditional processing lease; failed payment attempts remain pending, and refund settlement updates refund/payment/order state and audit evidence transactionally. Certificate queries use an explicit safe projection that omits verification secrets.
+- Bounded PostgreSQL cleanup is implemented for expired sessions, password-reset tokens, and pending MFA setup secrets. PostgreSQL media intent cleanup already exists. Neither cleanup task is scheduled in the live runtime because startup still uses MongoDB.
+- API unit tests, API typecheck, Prisma generation, and static Prisma schema validation are safe to run without a database. The new PostgreSQL commerce integration test covers failed-payment reservation retention, permission/MFA denial, concurrent release, and audit/counter changes, but has not been run. No migration has been applied.
+- The live API remains MongoDB/Mongoose-backed. PostgreSQL checkout still lacks a completed provider-order creation/association path and a full provider refund initiation path. The current Prisma services are not route-wired; do not cut over runtime, remove Mongo dependencies, or claim feature parity until those paths and domain integration suites are complete.
 
 ## Scope and source of truth
 
@@ -99,7 +112,7 @@ The current tree was clean on `main` at `2af3fa771b483e068dfcedeb136cef6d38d828a
 
 This inventory is based on source and tracked documentation, not a production-data inspection. Further query review is required during each service port; in particular inspect aggregation pipelines, population assumptions, atomic update filters, validation hooks, partial/sparse indexes and Mongo server-time expressions at the service methods listed above.
 
-The additive Prisma migration currently creates the weighted GIN job-search index as raw PostgreSQL SQL because Prisma schema syntax cannot represent this expression index. The future query must use the same `simple` text configuration and weighted `ts_rank` ordering; it must retain the source filters and cursor tie-breaks. This index has not been applied to a PostgreSQL server in this environment.
+The additive Prisma migration creates the weighted GIN job-search index as raw PostgreSQL SQL because Prisma schema syntax cannot represent this expression index. `PrismaJobsService.listListings` now uses the matching expression and `ts_rank_cd` ordering; the added integration coverage must still be run against the isolated PostgreSQL target. This index has not been applied to a PostgreSQL server in this environment.
 
 Schema review correction: the MongoDB payment model permits multiple payment attempts per order and has a non-unique `{orderId, createdAt}` index. Prisma now models `Payment.orderId` as many-to-one and retains `Order.paymentId` as the current-payment pointer instead of incorrectly enforcing one payment row per order. The regenerated initial migration reflects this distinction. It has only been statically validated; no PostgreSQL instance was available for application testing.
 
@@ -110,6 +123,16 @@ Schema review correction: the MongoDB payment model permits multiple payment att
 3. Verify whether production data exists with an authorized read-only inventory before choosing an import/cutover date. This workspace has no evidence that the database is empty and must not assume so.
 4. Rehearse import and rollback against a sanitized representative copy. Define write freeze or an explicitly designed dual-write/change-capture window; do not improvise dual writes inside application services.
 5. Keep MongoDB runtime and CI in place until PostgreSQL schema, service ports, integration coverage, import rehearsal, and rollback are ready. Cut over traffic only after reconciliation and operational checks; retain a source backup and documented rollback window. Remove active Mongo dependencies only after the new workflow is proven.
+
+### Data-import utility design (not implemented or executed)
+
+1. Require explicitly supplied source and target connection strings at invocation; reject identical endpoints and targets outside an explicitly authorized disposable or cutover environment. Default to `--dry-run`; do not load dotenv files, infer targets, or print connection strings.
+2. Import in dependency order: users/credentials; organizations, memberships, roles and invitations; courses/sections/lessons; enrollments/progress; assessments/questions/attempts/answers; completions/certificates; media references; coupons/orders/order items/payments/refunds/webhook events; then social/community/messaging and jobs/applications/interviews.
+3. Preserve 24-character ObjectId strings and map embedded arrays to child rows with their source array index (`OrderItem.position`, question/section/order positions, roles, answers, and interviewers). Preserve encrypted MFA material and hashes byte-for-byte; never export plaintext tokens or secrets.
+4. Process bounded batches ordered by source `_id`; checkpoint the last committed source ID per collection. Use source IDs as target primary keys and insert-only semantics by default. On resume, compare existing target rows and report conflicts rather than overwriting them. Wrap each dependency-safe batch in a PostgreSQL transaction; do not perform uncontrolled dual writes.
+5. Normalize absent versus null values deliberately, validate every foreign key before dependent inserts, and preserve provider IDs, webhook payload hashes, idempotency keys, audit history, timestamps, state, and soft-delete markers. Do not copy Mongo-only TTL/index behavior as if it were PostgreSQL behavior.
+6. Emit a sanitized report with per-collection source/inserted/skipped/conflict counts, invalid references, duplicate business keys, and deterministic checksums over non-secret fields. Exclude credentials, tokens, private profile data, payment payloads, and connection information.
+7. Reconcile source and target counts, relationship counts, monetary totals in paise, session/token validity, assessment snapshots, certificate verification hashes, order item positions, coupon reservations, and webhook/refund state before cutover. A human must approve all conflicts and the write-freeze/rollback window; never delete or reset source or target data.
 
 ## Non-goals and deferred product concepts
 

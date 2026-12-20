@@ -7,13 +7,12 @@ import { ApiStartupError, startServer, StartupInterruptedError } from "../src/se
 const config: AppConfig = {
   nodeEnv: "test",
   apiPort: 0,
-  mongoUri: "mongodb://127.0.0.1:27017/lms_platform_test",
+  databaseUrl: "postgresql://test:test@127.0.0.1:5432/lms_platform_test",
   mediaStorageProvider: "unconfigured",
   cloudinaryPrivateDeliveryVerified: false,
   paymentsEnabled: false,
   platformFeeBps: 0,
   razorpayMode: "test",
-  mongoServerSelectionTimeoutMs: 100,
   webOrigin: "http://localhost:5173",
   sessionIdleTimeoutSeconds: 1800,
   sessionAbsoluteTimeoutSeconds: 1209600,
@@ -51,7 +50,7 @@ test("database startup failure does not create an app or open an HTTP listener",
   assert.equal(listenCalled, false);
 });
 
-test("shutdown closes HTTP before disconnecting MongoDB and is idempotent", async () => {
+test("shutdown closes HTTP before disconnecting PostgreSQL and is idempotent", async () => {
   const actions: string[] = [];
   const lifecycle = await startServer(config, {
     dependencies: {

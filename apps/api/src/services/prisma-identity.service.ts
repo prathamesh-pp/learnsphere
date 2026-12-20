@@ -16,10 +16,7 @@ export class PrismaIdentityUnavailableError extends Error { constructor() { supe
 type SessionTokens = { token: string; csrfToken: string; expiresAt: Date };
 type LoginResult = { user: { id: string; email: string; displayName: string }; session: SessionTokens };
 
-/**
- * Isolated PostgreSQL identity vertical slice. It is intentionally not wired to
- * the live Mongo controllers until PostgreSQL integration coverage is run.
- */
+/** PostgreSQL-backed identity, session, recovery and MFA persistence. */
 export class PrismaIdentityService {
   constructor(private readonly prisma: PrismaClient, private readonly config: AppConfig) {}
 
@@ -177,6 +174,50 @@ export class PrismaIdentityService {
   async verifyCsrf(sessionId: string, token: string): Promise<boolean> {
     const session = await this.prisma.authSession.findFirst({ where: { id: sessionId, revokedAt: null, expiresAt: { gt: new Date() }, absoluteExpiresAt: { gt: new Date() } }, select: { csrfTokenHash: true } }).catch(() => { throw new PrismaIdentityUnavailableError(); });
     return Boolean(session && constantTimeHexEqual(session.csrfTokenHash, sha256(token)));
+  }
+
+  async cleanupExpiredRecords(now = new Date()) {
+    const [sessions, resetTokens, pendingMfaSetups] = await Promise.all([
+      this.prisma.authSession.findMany({
+        where: { expiresAt: { lte: now } },
+        orderBy: [{ expiresAt: "asc" }, { id: "asc" }],
+        take: 100,
+        select: { id: true },
+      }),
+      this.prisma.passwordResetToken.findMany({
+        where: { expiresAt: { lte: now } },
+        orderBy: [{ expiresAt: "asc" }, { id: "asc" }],
+        take: 100,
+        select: { id: true },
+      }),
+      this.prisma.userCredential.findMany({
+        where: { pendingTotpExpiresAt: { lte: now } },
+        orderBy: [{ pendingTotpExpiresAt: "asc" }, { id: "asc" }],
+        take: 100,
+        select: { id: true },
+      }),
+    ]);
+
+    const [deletedSessions, deletedResetTokens, clearedMfaSetups] = await Promise.all([
+      sessions.length
+        ? this.prisma.authSession.deleteMany({ where: { id: { in: sessions.map(({ id }) => id) }, expiresAt: { lte: now } } })
+        : { count: 0 },
+      resetTokens.length
+        ? this.prisma.passwordResetToken.deleteMany({ where: { id: { in: resetTokens.map(({ id }) => id) }, expiresAt: { lte: now } } })
+        : { count: 0 },
+      pendingMfaSetups.length
+        ? this.prisma.userCredential.updateMany({
+            where: { id: { in: pendingMfaSetups.map(({ id }) => id) }, pendingTotpExpiresAt: { lte: now } },
+            data: { pendingTotpSecretEncrypted: null, pendingTotpSessionId: null, pendingTotpExpiresAt: null },
+          })
+        : { count: 0 },
+    ]);
+
+    return {
+      deletedSessions: deletedSessions.count,
+      deletedResetTokens: deletedResetTokens.count,
+      clearedMfaSetups: clearedMfaSetups.count,
+    };
   }
 
   async beginTotpSetup(userId: string, sessionId: string, mfaVerifiedRecently = false) {

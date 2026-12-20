@@ -7,9 +7,13 @@ import { validateBody } from "../middleware/validate.middleware.js";
 import { createAuthenticatedRouter } from "./authenticated.router.js";
 import { requireOrganizationPermission } from "../middleware/organization-authorization.middleware.js";
 import { certificateIssueSchema, certificateRevocationSchema, certificateSettingsSchema, completionPolicySchema } from "../validators/certificate.validators.js";
+export function createPublicCertificateRouter() {
+  const router = Router();
+  router.get("/certificates/verify/:code", createAuthRateLimiter(30, 60 * 60 * 1000), c.publicVerify);
+  return router;
+}
 export function createCertificateRouter(config: AppConfig) {
-  const router = Router(); router.get("/certificates/verify/:code", createAuthRateLimiter(30, 60 * 60 * 1000), c.publicVerify);
-  const auth = createAuthenticatedRouter(config); const manage = requireManagedCourse(config, true);
+  const router = Router(); const auth = createAuthenticatedRouter(config); const manage = requireManagedCourse(config, true);
   auth.get("/courses/:courseId/completion", c.status);
   auth.get("/certificates/me", c.myCertificates);
   auth.get("/certificates/:certificateId/pdf", c.pdf);

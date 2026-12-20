@@ -11,7 +11,7 @@ The recruitment module is available through the authenticated API at `/api/v1` a
 - `jobInterviews` stores timezone-aware schedules and separate internal feedback/interviewer references. Candidate responses omit internal fields.
 - Career data extends the existing social profile, so profile privacy and recruiter discovery are explicit fields rather than a second competing candidate profile.
 
-Indexes are declared by each Mongoose model and checked at startup by the database index health check. Search supports bounded keyword, company, location, skill, opportunity, work mode, and employment type filters with stable `(createdAt, _id)` cursor paging. The text index covers listing title, description, and skills.
+PostgreSQL indexes are declared in Prisma migrations. Search supports bounded keyword, company, location, skill, opportunity, work mode, and employment type filters with stable `(createdAt, id)` cursor paging. A weighted GIN full-text index covers listing title, skills, and description.
 
 ## Roles and authorization
 
@@ -25,4 +25,4 @@ Candidates can maintain a career profile, search and save published roles, apply
 
 ## Deferred
 
-Private resume upload and controlled recruiter download are deferred. The API rejects a resume reference because the current private-media subsystem is bound to course/lesson ownership; reusing it for resumes without user-owned access rules would expose candidate data. The application UI states this limitation. Scheduled job alerts, background email delivery, relevance ranking beyond MongoDB text search, bulk applicant actions, and interviewer availability/calendar integration are also not implemented. In-app alerts are event-triggered only; no scheduled alert worker exists.
+Private resume upload and controlled recruiter download are deferred. The API rejects a resume reference because the current private-media subsystem is bound to course/lesson ownership; reusing it for resumes without user-owned access rules would expose candidate data. The application UI states this limitation. Scheduled job alerts, background email delivery, relevance ranking beyond PostgreSQL full-text search, bulk applicant actions, and interviewer availability/calendar integration are also not implemented. In-app alerts are event-triggered only; no scheduled alert worker exists.

@@ -1,5 +1,7 @@
 # LearnSphere — Complete Project Progress & Pending Work Audit
 
+> **Historical project record.** Status and migration claims in the dated sections below describe earlier repository states. The current codebase uses PostgreSQL/Prisma and contains no MongoDB/Mongoose implementation; latest verification results belong in the completion report, not this archive.
+
 **Audit Date:** 2026-12-14 (Sprint Day 11 Completed)
 **Repository:** `C:\Users\prasa\OneDrive\Desktop\LMS-Platform`
 **Branch / HEAD at audit time:** `FE` (`45adf114203e7cccb2a80871034c1cb82aad6eee`), with Day 1–11 changes uncommitted at that time
@@ -286,7 +288,7 @@ Latest verified run (`npm.cmd run verify`, `exit code 0`):
 
 ## Day 12 PostgreSQL Migration Readiness Audit (2026-12-14)
 
-The earlier project status above is retained as historical sprint context. Current audit findings supersede its migration estimates: the checked-out `FE` branch contains substantial uncommitted user work; nothing was reset, staged, or discarded. The live API still starts and checks readiness through MongoDB. All 11 mounted HTTP router areas and Socket.IO remain Mongo-backed. The schema currently contains 59 Prisma models and the Mongoose model layer contains 47 model definitions.
+The earlier project status above is retained as historical sprint context. Its final migration claims are superseded by the current implementation: the API runtime and registered route graph use Prisma/PostgreSQL, MongoDB-backed source and tests have been removed, and the Prisma schema is the active relational model. PostgreSQL integration outcomes must be read from the latest executed test report, not inferred from historical notes in this file.
 
 Use only these migration lifecycle categories in current reporting: **Not started**, **Schema defined**, **Service implemented**, **Unit tested**, **PostgreSQL integration tested**, **Runtime route migrated**, **Production verified**. The nine domain services have mocked unit-test coverage; only identity has a PostgreSQL integration suite present, which has not been run in this audit. No runtime route is migrated and no domain is production verified. A schema model count or service implementation is not migration completion.
 

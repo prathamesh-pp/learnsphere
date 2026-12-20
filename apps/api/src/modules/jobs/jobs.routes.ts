@@ -8,11 +8,25 @@ import { createAuthenticatedRouter } from "../../routes/authenticated.router.js"
 import { jobsController as c } from "./jobs.controller.js";
 import { applicationNoteSchema, applicationSchema, applicationStatusSchema, careerProfileSchema, companyProfileSchema, interviewSchema, interviewUpdateSchema, jobListingSchema, listingActionSchema, listingSearchSchema, moderationSchema } from "./jobs.validators.js";
 
+export function createPublicJobsRouter(): Router {
+  const router = Router();
+  router.get("/jobs", validateQuery(listingSearchSchema, c.search));
+  router.get("/jobs/:jobId", (request, response, next) => {
+    if (request.params.jobId === "saved") { next(); return; }
+    if (!/^[a-f\d]{24}$/i.test(request.params.jobId)) {
+      response.status(404).json({ error: { code: "NOT_FOUND", message: "The requested resource was not found." } });
+      return;
+    }
+    return c.listing(request, response, next);
+  });
+  return router;
+}
+
 export function createJobsRouter(config: AppConfig): Router {
   const router = createAuthenticatedRouter(config); const applyLimit = createAuthRateLimiter(10, 60_000); const listingLimit = createAuthRateLimiter(20, 60_000);
   for (const name of ["organizationId", "jobId", "applicationId", "interviewId"]) router.param(name, (_req, res, next, value) => { if (!/^[a-f\d]{24}$/i.test(value)) { res.status(404).json({ error: { code: "NOT_FOUND", message: "The requested resource was not found." } }); return; } next(); });
   router.get("/career/profile", c.career); router.put("/career/profile", validateBody(careerProfileSchema), c.career);
-  router.get("/jobs", validateQuery(listingSearchSchema, c.search)); router.get("/jobs/saved", c.saved); router.get("/jobs/:jobId", c.listing);
+  router.get("/jobs/saved", c.saved);
   router.post("/jobs/:jobId/save", c.save); router.delete("/jobs/:jobId/save", c.unsave); router.post("/jobs/:jobId/applications", applyLimit, validateBody(applicationSchema), c.apply);
   router.get("/applications/me", c.myApplications); router.post("/applications/:applicationId/withdraw", c.withdraw); router.get("/applications/:applicationId/events", c.applicationEvents); router.get("/applications/:applicationId/interviews", c.candidateInterviews);
   router.get("/organizations/:organizationId/recruitment/company", requireOrganizationPermission("jobs.read", config), c.company); router.put("/organizations/:organizationId/recruitment/company", requireOrganizationPermission("company.profile.manage", config), validateBody(companyProfileSchema), c.company);

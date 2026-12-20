@@ -1,6 +1,8 @@
 # LearnSphere technology decisions
 
-**Last reviewed:** 2026-11-28
+**Last reviewed:** 2026-12-15
+
+**Historical note:** The original decision below retained MongoDB during the earlier migration phase. That decision is superseded. Current application and test persistence uses PostgreSQL through Prisma; MongoDB/Mongoose code and dependencies have been removed.
 
 ## Current decisions
 
@@ -9,14 +11,14 @@
 | Repository | npm workspaces monorepo | The web app, API, and small transport-safe shared package are released together and currently have no independent scaling needs. |
 | Web | React 19, TypeScript, Vite, React Router, Redux Toolkit Query | These are already implemented and support the current discovery, authoring, enrollment, and learning flows. The existing accessible CSS component system remains the design system; Tailwind, shadcn/ui, React Hook Form, and Zod are not added without a concrete migration need. |
 | API | Node.js 24, TypeScript, Express 5, REST, Zod | Existing route, validation, service, and middleware boundaries support a modular monolith. Current product routes are under `/api/v1`; health probes are unversioned. |
-| Primary database | MongoDB 8 with Mongoose, on a writable replica set | Retained because current identity, credential, session, organization, audit, course, curriculum, enrollment, progress, and media workflows are implemented with Mongo models, indexes, tenant filters, and transaction boundaries. There is no verified production-data inventory or migration rehearsal to safely translate IDs, encrypted MFA data, session state, audit history, and media lifecycle records. A PostgreSQL switch now would be a partial migration risk. |
+| Primary database | PostgreSQL through Prisma | Current API startup, readiness, live routes, real-time persistence, and scheduled media cleanup use the Prisma client. PostgreSQL transactions and schema constraints provide application persistence. |
 | Media | Cloudinary through the server-side adapter | Upload and cleanup flows are implemented. Private delivery remains disabled until account-specific video and raw-file checks are completed. Credentials stay in the API environment. |
-| Tests | Node test runner for API; Vitest and Testing Library for web; local Mongo replica set for integration | Database integration tests use a dedicated loopback database and scoped fixtures. They intentionally run against real transaction-capable MongoDB behavior. |
-| CI | GitHub Actions on Node 24 with a disposable MongoDB 8 replica set | CI initializes the set, waits for a writable primary, runs integration tests, reports container diagnostics on failure, and always removes the container. |
+| Tests | Node test runner for API; Vitest and Testing Library for web; guarded local PostgreSQL integration tests | PostgreSQL integration tests require the explicit loopback database guard. No MongoDB test setup remains. |
+| CI | GitHub Actions on Node 24 with disposable PostgreSQL | CI uses job-scoped PostgreSQL for Prisma validation and integration tests. |
 
-## PostgreSQL migration decision
+## Historical PostgreSQL migration rationale (superseded)
 
-PostgreSQL and Prisma remain a possible future direction because several product areas are relational. They are not adopted in this milestone: the current code already depends on MongoDB transactions and enforces business invariants across existing models, while this workspace does not contain a migration tool, source-data inventory, staged migration, or a production dataset against which to validate equivalence. Replacing the database before those prerequisites exist would remove working behavior or leave two incomplete sources of truth.
+The paragraphs below record the rationale from the original pre-migration decision and are retained for history only. They do not describe the current runtime architecture.
 
 Revisit after documenting production collections and volumes, mapping ObjectId relationships and unique/index semantics, selecting downtime or dual-write strategy, translating MFA ciphertext and session revocation safely, and rehearsing a reversible migration against a representative isolated copy. Do not dual-write from the application as an informal migration shortcut.
 

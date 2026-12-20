@@ -4,16 +4,15 @@ import test from "node:test";
 import type { Server } from "node:http";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { Types } from "mongoose";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config/env.js";
-import { AuthSessionModel } from "../src/models/auth-session.model.js";
-import { sha256 } from "../src/services/session.service.js";
+import { sha256 } from "../src/security/auth-crypto.js";
+import type { PrismaIdentityService } from "../src/services/prisma-identity.service.js";
 import { getDocumentedRouteKeys, openApiDocument, validateOpenApiDocument } from "../src/openapi/document.js";
 
 const config = loadConfig({
   NODE_ENV: "test",
-  MONGODB_URI: "mongodb://127.0.0.1:27017/lms_platform_test",
+  DATABASE_URL: "postgresql://test:test@127.0.0.1:5432/lms_platform_test",
   WEB_ORIGIN: "http://localhost:5173",
   MFA_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64url"),
 });
@@ -98,7 +97,7 @@ async function withHttpServer(run: (baseUrl: string) => Promise<void>): Promise<
   }
 }
 
-test("createApp is importable and liveness endpoints do not depend on MongoDB", async () => {
+test("createApp is importable and liveness endpoints do not depend on PostgreSQL", async () => {
   let readinessChecks = 0;
   const app = createApp(config, {
     checkDatabaseReady: async () => {
@@ -126,13 +125,13 @@ test("createApp is importable and liveness endpoints do not depend on MongoDB", 
   }
 });
 
-test("readiness returns 200 only when MongoDB is available", async () => {
+test("readiness returns 200 only when configured databases are available", async () => {
   await withHttpServer(async (baseUrl) => {
     const response = await fetch(`${baseUrl}/health/ready`);
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), {
       status: "ready",
-      dependencies: { mongodb: "ready" },
+      dependencies: { postgresql: "ready" },
     });
   });
 
@@ -147,7 +146,7 @@ test("readiness returns 200 only when MongoDB is available", async () => {
     assert.equal(response.status, 503);
     assert.deepEqual(await response.json(), {
       status: "not_ready",
-      dependencies: { mongodb: "unavailable" },
+      dependencies: { postgresql: "unavailable" },
     });
   } finally {
     await new Promise<void>((resolve, reject) => {
@@ -280,20 +279,15 @@ test("malformed JSON receives a sanitized client error", async () => {
 test("actual authenticated logout route enforces exact Origin and synchronizer CSRF", async () => {
   const csrfToken = "a".repeat(43);
   const cookieToken = "b".repeat(43);
-  let revocationFilter: Record<string, unknown> | undefined;
-  const original = Object.getOwnPropertyDescriptor(AuthSessionModel, "updateOne");
-  Object.defineProperty(AuthSessionModel, "updateOne", {
-    configurable: true,
-    writable: true,
-    value: async (filter: Record<string, unknown>) => { revocationFilter = filter; return { modifiedCount: 1 }; },
-  });
+  let revokedToken: string | undefined;
+  const identityService = { revoke: async (token: string) => { revokedToken = token; } } as unknown as PrismaIdentityService;
   const resolver = (request: import("express").Request, _response: import("express").Response, next: import("express").NextFunction) => {
     if (request.headers.cookie?.includes(cookieToken)) {
-      request.authContext = { userId: new Types.ObjectId().toString(), sessionId: new Types.ObjectId().toString(), csrfTokenHash: sha256(csrfToken), mfaVerified: false };
+      request.authContext = { userId: "a".repeat(24), sessionId: "b".repeat(24), csrfTokenHash: sha256(csrfToken), mfaVerified: false };
     }
     next();
   };
-  const app = createApp(config, { checkDatabaseReady: async () => true, resolveSession: resolver });
+  const app = createApp(config, { checkDatabaseReady: async () => true, resolveSession: resolver, identityService });
   const server = app.listen(0) as Server;
   await once(server, "listening");
   const address = server.address();
@@ -315,7 +309,7 @@ test("actual authenticated logout route enforces exact Origin and synchronizer C
       method: "POST", headers: { ...cookieHeaders, origin: "http://localhost:5173", "x-csrf-token": csrfToken },
     });
     assert.equal(valid.status, 204);
-    assert.equal(revocationFilter?.tokenHash, sha256(cookieToken));
+    assert.equal(revokedToken, cookieToken);
 
     for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
       const response = await fetch(`${baseUrl}/future/protected-mutation`, { method, headers: { ...cookieHeaders, origin: "http://localhost:5173" } });
@@ -324,7 +318,5 @@ test("actual authenticated logout route enforces exact Origin and synchronizer C
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     server.closeIdleConnections();
-    if (original) Object.defineProperty(AuthSessionModel, "updateOne", original);
-    else Reflect.deleteProperty(AuthSessionModel, "updateOne");
   }
 });

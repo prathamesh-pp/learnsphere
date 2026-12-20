@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ASSESSMENT_TYPES } from "../models/assessment.model.js";
+const ASSESSMENT_TYPES = ["practice_quiz", "graded_quiz", "timed_exam", "assignment"] as const;
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/i);
 const assessmentFields = z.object({

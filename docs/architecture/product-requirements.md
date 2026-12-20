@@ -146,7 +146,7 @@ Retention periods are configurable policy values and must be approved for the la
 - **Job applications:** retain only for the disclosed hiring purpose and approved period; candidate export/withdrawal and company deletion follow the approved jurisdictional policy. Restrict company exports to its tenant and applications.
 - **Audit records:** append-only during the approved security/compliance retention period, then expire or anonymize using controlled policy. Do not treat audit retention as permission to retain message, application, or recording content.
 
-Each policy needs an owner, purpose, legal basis/contract review, deletion job, failure alert, and evidence of completion. Data deletion includes MongoDB records, object storage, renditions, search indexes, caches, and downstream processors; backup expiry is handled by the replay/expiry policy above.
+Each policy needs an owner, purpose, legal basis/contract review, deletion job, failure alert, and evidence of completion. Data deletion includes PostgreSQL records, object storage, renditions, search indexes, caches, and downstream processors; backup expiry is handled by the replay/expiry policy above.
 
 ## Scope and unresolved product decisions
 

@@ -12930,6 +12930,210 @@
         "x-learnsphere-permission": "payments.manage"
       }
     },
+    "/admin/orders/{orderId}/release-reservation": {
+      "post": {
+        "operationId": "postAdminOrdersOrderIdReleaseReservation",
+        "tags": [
+          "Payments"
+        ],
+        "summary": "Release a confirmed terminal payment reservation",
+        "description": "Requires an operator to confirm terminal provider status out of band and submit an evidence reference. A payment.failed event alone does not release the reservation.",
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{24}$"
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "description": "Must exactly match configured WEB_ORIGIN. Browsers set this automatically.",
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PendingOrderReservationRelease"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The request succeeded.",
+            "headers": {
+              "x-request-id": {
+                "description": "Server-generated correlation identifier.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid JSON or validated request input.",
+            "headers": {
+              "x-request-id": {
+                "description": "Server-generated correlation identifier.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A valid authenticated session is required.",
+            "headers": {
+              "x-request-id": {
+                "description": "Server-generated correlation identifier.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The origin, CSRF token, MFA freshness, or permission check was rejected.",
+            "headers": {
+              "x-request-id": {
+                "description": "Server-generated correlation identifier.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource is absent or intentionally concealed.",
+            "headers": {
+              "x-request-id": {
+                "description": "Server-generated correlation identifier.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body exceeds the configured JSON limit.",
+            "headers": {
+              "x-request-id": {
+                "description": "Server-generated correlation identifier.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An unexpected error occurred; use x-request-id when contacting support.",
+            "headers": {
+              "x-request-id": {
+                "description": "Server-generated correlation identifier.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A required dependency or operation is unavailable.",
+            "headers": {
+              "x-request-id": {
+                "description": "Server-generated correlation identifier.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ],
+        "x-csrf-required": true,
+        "x-learnsphere-permission": "payments.manage",
+        "x-learnsphere-mfa-requirement": "Recent MFA required for this sensitive action."
+      }
+    },
     "/courses/{courseId}/completion": {
       "get": {
         "operationId": "getCoursesCourseIdCompletion",
@@ -23318,12 +23522,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ]
+        }
       }
     },
     "/jobs/{jobId}": {
@@ -23478,12 +23677,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ]
+        }
       }
     },
     "/jobs/saved": {
@@ -31924,7 +32118,7 @@
           "Health"
         ],
         "summary": "Readiness check",
-        "description": "Returns 503 when MongoDB is unavailable or lacks required transaction/index readiness.",
+        "description": "Returns 503 when PostgreSQL is unavailable.",
         "responses": {
           "200": {
             "description": "The request succeeded.",
@@ -34026,6 +34220,32 @@
         ],
         "additionalProperties": false
       },
+      "PendingOrderReservationRelease": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "terminalStatusConfirmed": {
+            "type": "boolean",
+            "const": true
+          },
+          "providerConfirmationReference": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "terminalStatusConfirmed",
+          "providerConfirmationReference",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
       "CursorQuery": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -35981,13 +36201,13 @@
           "dependencies": {
             "type": "object",
             "properties": {
-              "mongodb": {
+              "postgresql": {
                 "type": "string",
                 "const": "ready"
               }
             },
             "required": [
-              "mongodb"
+              "postgresql"
             ],
             "additionalProperties": false
           }
@@ -36001,7 +36221,7 @@
           {
             "status": "ready",
             "dependencies": {
-              "mongodb": "ready"
+              "postgresql": "ready"
             }
           }
         ]
@@ -36016,13 +36236,13 @@
           "dependencies": {
             "type": "object",
             "properties": {
-              "mongodb": {
+              "postgresql": {
                 "type": "string",
                 "const": "unavailable"
               }
             },
             "required": [
-              "mongodb"
+              "postgresql"
             ],
             "additionalProperties": false
           }
@@ -36036,7 +36256,7 @@
           {
             "status": "not_ready",
             "dependencies": {
-              "mongodb": "unavailable"
+              "postgresql": "unavailable"
             }
           }
         ]

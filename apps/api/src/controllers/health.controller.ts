@@ -18,14 +18,14 @@ export function createReadinessHandler(checkDatabase: DatabaseReadinessCheck) {
     if (!databaseReady) {
       response.status(503).json({
         status: "not_ready",
-        dependencies: { mongodb: "unavailable" },
+        dependencies: { postgresql: "unavailable" },
       });
       return;
     }
 
     response.status(200).json({
       status: "ready",
-      dependencies: { mongodb: "ready" },
+      dependencies: { postgresql: "ready" },
     });
   };
 }

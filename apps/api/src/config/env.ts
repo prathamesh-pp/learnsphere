@@ -1,14 +1,13 @@
 import { z } from "zod";
 
-const mongoUriSchema = z.string().trim().min(1).refine((value) => {
+const postgresUrlSchema = z.string().trim().min(1).refine((value) => {
   try {
     const uri = new URL(value);
-    return (uri.protocol === "mongodb:" || uri.protocol === "mongodb+srv:") && uri.hostname.length > 0;
+    return (uri.protocol === "postgres:" || uri.protocol === "postgresql:") && uri.hostname.length > 0;
   } catch {
     return false;
   }
-}, "must be a valid MongoDB URI");
-
+}, "must be a valid PostgreSQL URL");
 const webOriginSchema = z.string().trim().url().refine((value) => {
   try {
     const url = new URL(value);
@@ -23,7 +22,7 @@ const envSchema = z.object({
   API_PORT: z.string().regex(/^\d+$/, "must be a whole number").default("4000")
     .transform(Number)
     .pipe(z.number().int().min(1).max(65535)),
-  MONGODB_URI: mongoUriSchema,
+  DATABASE_URL: postgresUrlSchema,
   MEDIA_STORAGE_PROVIDER: z.enum(["unconfigured", "cloudinary"]).default("unconfigured"),
   CLOUDINARY_CLOUD_NAME: z.string().trim().min(1).max(255).optional(),
   CLOUDINARY_API_KEY: z.string().trim().min(1).max(255).optional(),
@@ -37,9 +36,6 @@ const envSchema = z.object({
   RESEND_API_KEY: z.string().trim().min(1).max(512).optional(),
   RESEND_FROM_EMAIL: z.string().trim().email().max(254).optional(),
   PLATFORM_FEE_BPS: z.string().regex(/^\d+$/, "must be a whole number").default("0").transform(Number).pipe(z.number().int().min(0).max(2500)),
-  MONGODB_SERVER_SELECTION_TIMEOUT_MS: z.string().regex(/^\d+$/, "must be a whole number").default("5000")
-    .transform(Number)
-    .pipe(z.number().int().min(100).max(120000)),
   WEB_ORIGIN: webOriginSchema.default("http://localhost:5173"),
   SESSION_IDLE_TIMEOUT_SECONDS: z.string().regex(/^\d+$/).default("1800").transform(Number).pipe(z.number().int().min(60).max(2592000)),
   SESSION_ABSOLUTE_TIMEOUT_SECONDS: z.string().regex(/^\d+$/).default("1209600").transform(Number).pipe(z.number().int().min(300).max(7776000)),
@@ -74,7 +70,7 @@ const envSchema = z.object({
 export type AppConfig = Readonly<{
   nodeEnv: "development" | "test" | "production";
   apiPort: number;
-  mongoUri: string;
+  databaseUrl: string;
   mediaStorageProvider: "unconfigured" | "cloudinary";
   cloudinaryCloudName?: string;
   cloudinaryApiKey?: string;
@@ -88,7 +84,6 @@ export type AppConfig = Readonly<{
   resendApiKey?: string;
   resendFromEmail?: string;
   platformFeeBps: number;
-  mongoServerSelectionTimeoutMs: number;
   webOrigin: string;
   sessionIdleTimeoutSeconds: number;
   sessionAbsoluteTimeoutSeconds: number;
@@ -115,7 +110,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
   return Object.freeze({
     nodeEnv: result.data.NODE_ENV,
     apiPort: result.data.API_PORT,
-    mongoUri: result.data.MONGODB_URI,
+    databaseUrl: result.data.DATABASE_URL,
     mediaStorageProvider: result.data.MEDIA_STORAGE_PROVIDER,
     cloudinaryPrivateDeliveryVerified: result.data.CLOUDINARY_PRIVATE_DELIVERY_VERIFIED,
     paymentsEnabled: result.data.PAYMENTS_ENABLED,
@@ -124,7 +119,6 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     ...(result.data.PAYMENTS_ENABLED ? { razorpayKeyId: result.data.RAZORPAY_KEY_ID, razorpayKeySecret: result.data.RAZORPAY_KEY_SECRET, razorpayWebhookSecret: result.data.RAZORPAY_WEBHOOK_SECRET } : {}),
     ...(result.data.RESEND_API_KEY ? { resendApiKey: result.data.RESEND_API_KEY, resendFromEmail: result.data.RESEND_FROM_EMAIL ?? "LearnSphere <onboarding@resend.dev>" } : {}),
     ...(result.data.MEDIA_STORAGE_PROVIDER === "cloudinary" ? { cloudinaryCloudName: result.data.CLOUDINARY_CLOUD_NAME, cloudinaryApiKey: result.data.CLOUDINARY_API_KEY, cloudinaryApiSecret: result.data.CLOUDINARY_API_SECRET } : {}),
-    mongoServerSelectionTimeoutMs: result.data.MONGODB_SERVER_SELECTION_TIMEOUT_MS,
     webOrigin: result.data.WEB_ORIGIN,
     sessionIdleTimeoutSeconds: result.data.SESSION_IDLE_TIMEOUT_SECONDS,
     sessionAbsoluteTimeoutSeconds: result.data.SESSION_ABSOLUTE_TIMEOUT_SECONDS,

@@ -1,13 +1,12 @@
 # Environment configuration
 
-The API loads and validates configuration before connecting to MongoDB or opening its HTTP listener. Invalid settings stop startup with field names only; values are never included in configuration errors. Keep API secrets in the API process environment (or an untracked `apps/api/.env` for local development), never in Vite variables.
+The API loads and validates configuration before connecting to PostgreSQL through Prisma or opening its HTTP listener. Invalid settings stop startup with field names only; values are never included in configuration errors. Keep API secrets in the API process environment (or an untracked `apps/api/.env` for local development), never in Vite variables.
 
 | Variable | Required | Default / rule | Purpose |
 |---|---|---|---|
 | `NODE_ENV` | No | `development`; `development`, `test`, or `production` | Enables production security requirements such as HTTPS web origin. |
 | `API_PORT` | No | `4000`; integer 1–65535 | API listener port. |
-| `MONGODB_URI` | Yes | No default | MongoDB connection. Must point to a writable replica set supporting transactions; a standalone server is rejected. |
-| `MONGODB_SERVER_SELECTION_TIMEOUT_MS` | No | `5000`; integer 100–120000 | Bounded MongoDB server-selection wait. |
+| `DATABASE_URL` | Yes | No default | PostgreSQL connection used by Prisma. |
 | `WEB_ORIGIN` | No | `http://localhost:5173`; origin only | Exact CORS and unsafe-request Origin allowlist. Production requires HTTPS. |
 | `SESSION_IDLE_TIMEOUT_SECONDS` | No | `1800`; 60–2592000 | Sliding idle expiry, capped by absolute expiry. |
 | `SESSION_ABSOLUTE_TIMEOUT_SECONDS` | No | `1209600`; 300–7776000 | Maximum session lifetime. Must be at least the idle timeout. |
@@ -24,22 +23,25 @@ The API loads and validates configuration before connecting to MongoDB or openin
 | `RAZORPAY_KEY_ID` | When payments enabled | No default | Razorpay test key ID. Must use the `rzp_test_` prefix. Keep it in the API environment. |
 | `RAZORPAY_KEY_SECRET` | When payments enabled | No default | Server-only Razorpay test key secret. Never place it in a `VITE_` variable. |
 | `RAZORPAY_WEBHOOK_SECRET` | When payments enabled | No default | Server-only HMAC secret for Razorpay webhook verification. |
+| `RESEND_API_KEY` | No | No default; password-reset email is not delivered when absent | Optional server-side Resend API key for account recovery email. |
+| `RESEND_FROM_EMAIL` | With Resend | `LearnSphere <onboarding@resend.dev>` | Sender address for recovery email. Production must use a sender verified with Resend. |
 | `PLATFORM_FEE_BPS` | No | `0`; integer 0â€“2500 | Configured platform share in basis points. Instructor proceeds are calculated from captured order snapshots. |
 | `VITE_API_BASE_URL` | Web only | `http://localhost:4000/api/v1` | Browser-visible API URL. This is not a secret; never put credentials or private keys in any `VITE_` setting. |
-| `LMS_INTEGRATION_MONGODB_URI` | Integration tests only | No default | Must use a loopback MongoDB replica set and the dedicated `learnsphere_phase2_test` database. CI sets it for the integration job. |
+| `PG_IDENTITY_TEST_URL`, `PG_ORGANIZATION_TEST_URL`, `PG_COURSE_TEST_URL` | Integration tests only | No default | Each configured URL must pass the integration helper's loopback, port, role, and isolated database checks for `learnsphere_identity_test`. Commerce and course suites use the course URL. |
 
-The tracked [.env.example](../../.env.example) contains development placeholders, not valid credentials. Copy it only as a starting point; generate a unique MFA key and set a local replica-set URI. Do not commit `.env`, `.env.local`, connection strings, or provider keys. The current `.gitignore` excludes these files.
+The tracked [.env.example](../../.env.example) contains development placeholders, not valid credentials. Copy it only as a starting point; generate a unique MFA key and configure a local PostgreSQL URL. Do not commit `.env`, `.env.local`, connection strings, or provider keys. The current `.gitignore` excludes these files.
 
 ## Local and CI database requirements
 
-MongoDB must support transactions and be writable primary. The CI workflow runs MongoDB 8 as a single-node replica set and polls for connectivity and primary election. Local integration tests do not start Docker automatically. They require Docker/MongoDB to be available separately and the `LMS_INTEGRATION_MONGODB_URI` to target only the dedicated test database; tests never drop a database or collection.
+PostgreSQL integration suites use explicit URLs and reject any target outside the configured loopback host, port 5433, restricted `learnsphere_test` role, and isolated `learnsphere_identity_test` database. Tests do not drop, reset, truncate, or recreate the database. Run the suites only after verifying that target and applying pending migrations to that database.
 
-Use [the README integration setup](../../README.md#local-mongodb-replica-set-for-integration-tests) to start and initialize the local replica set. To inspect the contract, start the API with `NODE_ENV=development`, then open `/api/docs`; generate the checked-in JSON using `npm run openapi:generate`.
+To inspect the API contract, start the API with `NODE_ENV=development`, then open `/api/docs`; generate the checked-in JSON using `npm run openapi:generate`.
 
 ## Deployment requirements and limits
 
-- Use HTTPS, an exact trusted `WEB_ORIGIN`, managed secret storage, and a transaction-capable MongoDB replica set.
+- Use HTTPS, an exact trusted `WEB_ORIGIN`, and managed secret storage for PostgreSQL and provider credentials.
 - Configure backups and test restore before production use; this repository does not provision either.
 - Keep Cloudinary secrets in the API environment. Do not enable private delivery before the documented account verification.
+- Configure `RESEND_API_KEY` and a Resend-verified `RESEND_FROM_EMAIL` to deliver account recovery email; delivery is disabled when the key is absent. Verify delivery and reset-link origin in the deployment environment.
 - Rate limiting is process-local and does not coordinate multiple API instances. A horizontally scaled deployment needs a shared atomic limiter before it is exposed to abuse.
-- No email delivery, Redis, worker process, production host, payout provider, or paid service is provisioned here. Razorpay integration is test-mode only, disabled by default, and requires account credentials and a configured webhook before any test checkout can run. Free-tier limits depend on the selected provider and are not guaranteed by this repository.
+- No email provider account, Redis, worker process, production host, payout provider, or paid service is provisioned here. Razorpay integration is test-mode only, disabled by default, and requires account credentials and a configured webhook before any test checkout can run. Free-tier limits depend on the selected provider and are not guaranteed by this repository.

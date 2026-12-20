@@ -4,7 +4,7 @@ import { paymentController } from "../controllers/payment.controller.js";
 import { requireManagedCourse } from "../middleware/course-authorization.middleware.js";
 import { requirePlatformAdmin } from "../middleware/auth.middleware.js";
 import { validateBody } from "../middleware/validate.middleware.js";
-import { cartItemSchema, checkoutOrderSchema, checkoutVerifySchema, couponCreateSchema, couponQuoteSchema, couponStatusSchema, refundRequestSchema } from "../validators/payment.validators.js";
+import { cartItemSchema, checkoutOrderSchema, checkoutVerifySchema, couponCreateSchema, couponQuoteSchema, couponStatusSchema, pendingOrderReservationReleaseSchema, refundRequestSchema } from "../validators/payment.validators.js";
 import { createAuthenticatedRouter } from "./authenticated.router.js";
 import { createAuthRateLimiter } from "../middleware/auth-rate-limit.middleware.js";
 export function createPaymentRouter(config: AppConfig) {
@@ -22,5 +22,6 @@ export function createPaymentRouter(config: AppConfig) {
   router.patch("/admin/coupons/:couponId", ...requirePlatformAdmin(config, { permission: "payments.manage" }), validateBody(couponStatusSchema), c.updateCouponStatus);
   router.post("/admin/refunds/:refundId/process", ...requirePlatformAdmin(config, { permission: "payments.manage" }), c.processRefund);
   router.post("/admin/refunds/:refundId/reject", ...requirePlatformAdmin(config, { permission: "payments.manage" }), validateBody(refundRequestSchema), c.rejectRefund);
+  router.post("/admin/orders/:orderId/release-reservation", ...requirePlatformAdmin(config, { permission: "payments.manage", sensitive: true }), validateBody(pendingOrderReservationReleaseSchema), c.releasePendingOrderReservation);
   return router;
 }

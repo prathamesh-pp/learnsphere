@@ -1,5 +1,7 @@
 # LearnSphere API design
 
+**Current persistence:** Live API routes use PostgreSQL through Prisma. MongoDB-specific search and transaction notes below are historical design guidance, not current runtime requirements.
+
 **Status:** implemented APIs include registration/login/session management and MFA, organization access and membership, organization-scoped courses and curriculum, validated lesson content, server-limited video progress, and the Cloudinary private-media lifecycle. Cloudinary upload operations fail closed when unconfigured; student media delivery is disabled until the real account's private video and raw-file delivery smoke tests are confirmed.
 
 ## REST conventions
@@ -50,7 +52,7 @@ Error response:
 
 Do not expose stack traces, database messages, secrets, or authorization internals. Validation details may identify an input field but not disclose hidden resource existence. Common statuses: `200` read/update, `201` created, `202` accepted for async work, `204` successful no-content delete, `400` malformed/invalid request, `401` unauthenticated, `403` unauthorized, `404` absent or intentionally concealed, `409` stale version, duplicate/idempotency conflict, or invalid resource state transition, `422` syntactically valid input that violates a domain rule without a state conflict, `429` rate limit, `500` safe generic error, `503` dependency unavailable. Use one stable error mapping across modules.
 
-Infrastructure health is separate from versioned product resources: retain the current unversioned `GET /api/health` compatibility route as a liveness check, and add deployment-facing `/health/live` and `/health/ready` endpoints by explicit implementation. Liveness indicates the process can run; readiness checks required dependencies (MongoDB and, where that process requires it, Redis) and returns unavailable when traffic cannot be served safely. Do not make readiness execute destructive checks or expose credentials/provider detail.
+Infrastructure health is separate from versioned product resources: the current unversioned `GET /api/health` compatibility route is a liveness check, and readiness checks PostgreSQL availability through Prisma. Where a process later requires Redis, readiness must check that dependency too. Do not make readiness execute destructive checks or expose credentials/provider detail.
 
 ## API module map
 
@@ -81,7 +83,7 @@ Do not build every route in this map before the roadmap calls for it. Keep publi
 
 The organization/access routes listed above are implemented in the API. With no email provider configured, invitation creation reports `delivery: not_configured` and returns a share token once for manual delivery. Organization reads are concealed as 404 without active membership; organization mutations require an active organization-scoped administrator permission. PLATFORM_ADMIN grants do not satisfy organization permissions.
 
-Course routes are implemented for organization-owned courses. Creation requires `course.create` membership in the selected organization; instructor management is limited to courses they own, while organization/company admins can manage courses within their tenant subject to MFA. Curriculum routes validate all section/lesson IDs against that course and tenant and mutate transactionally. Lesson access requires current organization membership, active enrollment, and published course/lesson state. Media grants additionally require a draft managed course, an existing lesson of the matching content type, and a current authorized instructor. The API streams file bytes to Cloudinary using a server-signed SDK request; the browser receives no provider key or secret. Provider upload responses and Admin API metadata are verified before an asset is attached in a MongoDB transaction. Student access grants re-run lesson authorization and verify exact tenant/course/lesson ownership. See [Cloudinary media lifecycle](../media/cloudinary.md) for formats, limits, and account verification.
+Course routes are implemented for organization-owned courses. Creation requires `course.create` membership in the selected organization; instructor management is limited to courses they own, while organization/company admins can manage courses within their tenant subject to MFA. Curriculum routes validate all section/lesson IDs against that course and tenant and mutate transactionally. Lesson access requires current organization membership, active enrollment, and published course/lesson state. Media grants additionally require a draft managed course, an existing lesson of the matching content type, and a current authorized instructor. The API streams file bytes to Cloudinary using a server-signed SDK request; the browser receives no provider key or secret. Provider upload responses and Admin API metadata are verified before an asset is attached in a PostgreSQL transaction through Prisma. Student access grants re-run lesson authorization and verify exact tenant/course/lesson ownership. See [Cloudinary media lifecycle](../media/cloudinary.md) for formats, limits, and account verification.
 
 The lesson content contract uses a `contentData` discriminated union (`text`, `video`, `document`, `resource`, or `external_link`). Legacy `text`, `external_video`, and `resources` records continue to be served. Media maximums are 100,000,000 bytes for MP4 and 10,000,000 bytes for raw documents/resources. Incomplete draft media lessons cannot be published. A Cloudinary private-download grant lasts five minutes; API responses are non-cacheable. `CLOUDINARY_PRIVATE_DELIVERY_VERIFIED` must remain false until a real account's private video and raw PDF delivery checks pass. Unverified or unconfigured operations return sanitized errors rather than public URLs.
 
@@ -103,7 +105,7 @@ The lesson content contract uses a `contentData` discriminated union (`text`, `v
 - Allowlist filter and sort fields per endpoint. Never translate arbitrary client field names or Mongo operators into queries.
 - Use normalized query parameters (e.g. `status`, `courseId`, `q`, `sort=createdAt`, `order=desc`). Bound search length, filter counts, date ranges, and result size.
 - Apply tenant/visibility filters before pagination and counts. Avoid returning total counts when expensive or unnecessary.
-- Use a dedicated search index/provider if marketplace text/faceted needs exceed indexed MongoDB query capabilities. Search results must enforce current visibility and access at read time.
+- Use a dedicated search index/provider if marketplace text/faceted needs exceed indexed PostgreSQL query capabilities. Search results must enforce current visibility and access at read time.
 
 ## Async operations and state transitions
 

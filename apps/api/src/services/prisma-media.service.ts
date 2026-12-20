@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { Readable } from "node:stream";
-import { rolesAllow } from "./organization.service.js";
+import { rolesAllow } from "../authorization/organization-policy.js";
 import {
   getPrivateAssetStorage,
   newCloudinaryPublicId,
@@ -280,6 +280,10 @@ export class PrismaMediaService {
     if (contentLength !== expectedSize || contentType.trim().toLowerCase() !== intent.expectedMimeType) {
       source.resume();
       throw new PrismaMediaError(422, "MEDIA_METADATA_MISMATCH");
+    }
+    if (!intent.lessonId) {
+      source.resume();
+      throw new PrismaMediaError(409, "MEDIA_INTENT_EXPIRED_OR_USED");
     }
 
     const request: PrivateUploadRequest = {

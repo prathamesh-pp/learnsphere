@@ -1,11 +1,9 @@
 import { timingSafeEqual } from "node:crypto";
 import type { NextFunction, Request, Response, RequestHandler } from "express";
-import { AuthSessionModel } from "../models/auth-session.model.js";
-import { UserModel } from "../models/user.model.js";
-import { findActivePlatformGrant } from "../services/platform-authorization.service.js";
-import { UserCredentialModel } from "../models/user-credential.model.js";
+import { prismaServices } from "../services/prisma-runtime.js";
+import type { PrismaIdentityService } from "../services/prisma-identity.service.js";
 import type { AppConfig } from "../config/env.js";
-import { PRODUCTION_SESSION_COOKIE, SESSION_COOKIE, sha256 } from "../services/session.service.js";
+import { PRODUCTION_SESSION_COOKIE, SESSION_COOKIE, sha256 } from "../security/auth-crypto.js";
 
 declare global {
   namespace Express {
@@ -24,23 +22,14 @@ function cookieValue(header: string | undefined, name: string): string | undefin
   return undefined;
 }
 
-export async function authenticateSession(request: Request, config: AppConfig, token: string): Promise<boolean> {
-  const session = await AuthSessionModel.findOneAndUpdate({
-    tokenHash: sha256(token), revokedAt: null,
-    $expr: { $and: [{ $gt: ["$expiresAt", "$$NOW"] }, { $gt: ["$absoluteExpiresAt", "$$NOW"] }] },
-  }, [{ $set: {
-    lastSeenAt: "$$NOW",
-    // Apply idle expiry using MongoDB server time and cap it in this same atomic write.
-    expiresAt: { $min: [{ $add: ["$$NOW", config.sessionIdleTimeoutSeconds * 1000] }, "$absoluteExpiresAt"] },
-  } }], { new: true }).select("userId expiresAt absoluteExpiresAt csrfTokenHash mfaVerifiedAt");
+export async function authenticateSession(request: Request, config: AppConfig, token: string, identity = prismaServices(config).identity): Promise<boolean> {
+  const session = await identity.authenticate(token);
   if (!session) return false;
-  const userExists = await UserModel.exists({ _id: session.userId, status: "active" });
-  if (!userExists) return false;
-  const mfaVerifiedAt = session.get("mfaVerifiedAt") as Date | undefined;
+  const mfaVerifiedAt = session.mfaVerifiedAt ?? undefined;
   request.authContext = {
-    userId: session.userId.toString(),
-    sessionId: session._id.toString(),
-    csrfTokenHash: session.get("csrfTokenHash") as string,
+    userId: session.userId,
+    sessionId: session.sessionId,
+    csrfTokenHash: session.csrfTokenHash,
     mfaVerified: Boolean(mfaVerifiedAt),
     ...(mfaVerifiedAt ? { mfaVerifiedAt } : {}),
   };
@@ -76,13 +65,13 @@ export function clearSessionCookie(response: Response, config: AppConfig): void 
   response.append("Set-Cookie", `${sessionCookieName(config)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${config.nodeEnv === "production" ? "; Secure" : ""}`);
 }
 
-export function requireSession(config: AppConfig) {
+export function requireSession(config: AppConfig, identity = prismaServices(config).identity) {
   return async (request: Request, response: Response, next: NextFunction): Promise<void> => {
     if (request.authContext) { next(); return; }
     try {
       const token = cookieValue(request.headers.cookie, sessionCookieName(config));
       if (!token) { response.status(401).json({ error: { code: "UNAUTHENTICATED", message: "Authentication is required." } }); return; }
-      if (!await authenticateSession(request, config, token)) { response.status(401).json({ error: { code: "UNAUTHENTICATED", message: "Authentication is required." } }); return; }
+      if (!await authenticateSession(request, config, token, identity)) { response.status(401).json({ error: { code: "UNAUTHENTICATED", message: "Authentication is required." } }); return; }
       next();
     } catch {
       next(new Error("AUTHENTICATION_INTERNAL"));
@@ -92,9 +81,9 @@ export function requireSession(config: AppConfig) {
 
 export type PlatformAuthorizationOptions = Readonly<{ permission?: string; sensitive?: boolean }>;
 
-/** Canonical query: revokedAt:null matches both null and an absent field in MongoDB. */
+/** Active grants use revokedAt IS NULL in PostgreSQL. */
 /** Compose after authentication; grant and MFA state are re-read from server-side state on every request. */
-export function requirePlatformAdmin(config: AppConfig, options: PlatformAuthorizationOptions = {}) {
+export function requirePlatformAdmin(config: AppConfig, options: PlatformAuthorizationOptions = {}, identity = prismaServices(config).identity as PrismaIdentityService) {
   const maxMfaAgeSeconds = options.sensitive
     ? config.platformAdminSensitiveMfaMaxAgeSeconds
     : config.platformAdminMfaMaxAgeSeconds;
@@ -105,9 +94,8 @@ export function requirePlatformAdmin(config: AppConfig, options: PlatformAuthori
     const verifiedAt = context.mfaVerifiedAt?.getTime();
     const now = Date.now();
     try {
-      const grant = await findActivePlatformGrant(context.userId, new Date(now), options.permission);
-      if (!grant) { response.status(403).json({ error: { code: "FORBIDDEN", message: "Access is not permitted." } }); return; }
-      const mfaConfigured = await UserCredentialModel.exists({ userId: context.userId, mfaEnabled: true, totpSecretEncrypted: { $type: "string", $ne: "" } });
+      if (!await identity.hasPlatformPermission(context.userId, options.permission)) { response.status(403).json({ error: { code: "FORBIDDEN", message: "Access is not permitted." } }); return; }
+      const mfaConfigured = await identity.mfaEnabled(context.userId);
       if (!mfaConfigured) { response.status(403).json({ error: { code: "MFA_REQUIRED", message: "Recent multi-factor verification is required." } }); return; }
       if (verifiedAt === undefined || verifiedAt > now || now - verifiedAt > maxMfaAgeSeconds * 1000) {
         response.status(403).json({ error: { code: "MFA_REQUIRED", message: "Recent multi-factor verification is required." } }); return;
