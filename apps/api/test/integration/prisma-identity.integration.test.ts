@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { after, test } from "node:test";
 import { createTotp } from "../../src/security/mfa-crypto.js";
 import type { AppConfig } from "../../src/config/env.js";
-import { PrismaIdentityService, PrismaInvalidCredentialsError } from "../../src/services/prisma-identity.service.js";
+import { PrismaIdentityService, PrismaInvalidCredentialsError, PrismaMfaRequiredError } from "../../src/services/prisma-identity.service.js";
 import { sha256 } from "../../src/security/auth-crypto.js";
 import { createPostgresTestPrisma } from "./postgres-test-helper.js";
 
@@ -29,6 +29,8 @@ test("Prisma identity registration, login, sessions, CSRF, MFA replay and recove
   await identity.register({ email: email.toUpperCase(), displayName: "Duplicate", password });
   const user = await prisma.user.findUnique({ where: { emailNormalized: email }, include: { credential: true } });
   assert.ok(user?.credential);
+  assert.equal(user.credential.mfaEnabled, false);
+  assert.equal(await identity.mfaRequired(user.id), false);
   assert.notEqual(user.credential.passwordHash, password);
   assert.equal(await prisma.user.count({ where: { emailNormalized: email } }), 1);
   assert.deepEqual(await identity.currentUser(user.id), { id: user.id, email, displayName: "Identity Test", emailVerifiedAt: null, createdAt: user.createdAt, platformPermissions: [] });
@@ -56,6 +58,7 @@ test("Prisma identity registration, login, sessions, CSRF, MFA replay and recove
   const recoveryCodes = await identity.confirmTotpSetup(user.id, setupSession.sessionId, createTotp(setup.secret));
   assert.equal(recoveryCodes.length, 10);
   assert.equal(await identity.mfaEnabled(user.id), true);
+  await assert.rejects(identity.login({ email, password }), PrismaMfaRequiredError);
   assert.equal(await identity.authenticate(setupLogin.session.token), undefined);
 
   const nextTotp = createTotp(setup.secret, Date.now() + 30_000);
@@ -65,6 +68,11 @@ test("Prisma identity registration, login, sessions, CSRF, MFA replay and recove
   const recoveryLogin = await identity.login({ email, password, recoveryCode: recoveryCodes[0] });
   assert.ok(await identity.authenticate(recoveryLogin.session.token));
   await assert.rejects(identity.login({ email, password, recoveryCode: recoveryCodes[0] }), PrismaInvalidCredentialsError);
+  await assert.rejects(identity.login({ email, password, totpCode: "invalid" }), PrismaInvalidCredentialsError);
+  await identity.disableTotp(user.id, { password, recoveryCode: recoveryCodes[1] });
+  assert.equal(await identity.mfaEnabled(user.id), false);
+  assert.equal(await identity.authenticate(recoveryLogin.session.token), undefined);
+  assert.ok(await identity.login({ email, password }));
   await identity.revoke(recoveryLogin.session.token);
   assert.equal(await identity.authenticate(recoveryLogin.session.token), undefined);
 });

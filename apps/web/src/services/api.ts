@@ -9,12 +9,34 @@ import {
   type LessonInputDto as LessonInput,
   type LessonMetadataDto as LessonMetadata,
   type ManagedLessonDto as ManagedLesson,
+  type OrganizationRole,
   type OrganizationSummaryDto as Organization,
   type UserDto as User,
 } from "@lms/shared";
 import { sessionExpired, sessionRestored } from "../features/auth/sessionSlice";
 
-const apiBaseUrl = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:4000/api/v1";
+const localHosts = new Set(["localhost", "127.0.0.1", "::1"]);
+export function resolveApiBaseUrl(pageHostname: string, configured?: string): string {
+  const pageHost = pageHostname.replace(/^\[|\]$/g, "") || "localhost";
+  const explicit = configured?.trim();
+  if (!explicit) {
+    const urlHost = pageHost.includes(":") ? `[${pageHost}]` : pageHost;
+    return `http://${urlHost}:4000/api/v1`;
+  }
+  try {
+    const url = new URL(explicit);
+    const targetHost = url.hostname.replace(/^\[|\]$/g, "");
+    if (localHosts.has(pageHost) && localHosts.has(targetHost) && pageHost !== targetHost) {
+      url.hostname = pageHost;
+      return url.toString().replace(/\/$/, "");
+    }
+  } catch {
+    return explicit;
+  }
+  return explicit;
+}
+
+const apiBaseUrl = resolveApiBaseUrl(window.location.hostname, import.meta.env.VITE_API_BASE_URL);
 const rawBaseQuery = fetchBaseQuery({ baseUrl: apiBaseUrl, credentials: "include" });
 export function createSessionAwareBaseQuery(rawQuery: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryError>, onUnauthorized: (api: BaseQueryApi) => void, onSessionRestored: (api: BaseQueryApi) => void = () => undefined): BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryError> {
   let expiryHandled = false;
@@ -26,8 +48,8 @@ export function createSessionAwareBaseQuery(rawQuery: BaseQueryFn<string | Fetch
   return async (args, api, extraOptions) => {
     const request = typeof args === "string" ? { url: args } : args;
     const method = (request.method ?? "GET").toUpperCase();
-    const skipCsrf = request.url === "/auth/login" || request.url === "/auth/register" || request.url === "/auth/recovery" || request.url === "/auth/recovery/confirm";
-    const skipSessionExpiry = request.url === "/auth/login" || request.url === "/auth/register" || request.url === "/auth/recovery" || request.url === "/auth/recovery/confirm";
+    const skipCsrf = request.url === "/auth/login" || request.url === "/auth/register" || request.url === "/auth/recovery" || request.url === "/auth/recovery/confirm" || request.url === "/auth/invitations/accept";
+    const skipSessionExpiry = request.url === "/auth/login" || request.url === "/auth/register" || request.url === "/auth/recovery" || request.url === "/auth/recovery/confirm" || request.url === "/auth/invitations/accept";
     if (["GET", "HEAD", "OPTIONS"].includes(method) || skipCsrf) return inspect(await rawQuery(args, api, extraOptions), api, skipSessionExpiry, request.url === "/auth/login");
     const csrfResponse = await rawQuery({ url: "/auth/csrf", method: "GET" }, api, extraOptions);
     if (csrfResponse.error) return inspect(csrfResponse, api, false);
@@ -46,6 +68,8 @@ const baseQueryWithCsrf = createSessionAwareBaseQuery(rawBaseQuery, (baseQueryAp
 }, (baseQueryApi) => { baseQueryApi.dispatch(sessionRestored()); });
 
 export type { Course, CoursePricingDto, Section, LessonContentData, LessonContentType, LessonMetadata, LessonInput, ManagedLesson };
+export type OnboardingType = "INSTRUCTOR" | "RECRUITER" | "ORGANIZATION";
+export interface OnboardingRequest { id: string; type: OnboardingType; status: "DRAFT" | "PENDING" | "APPROVED" | "REJECTED"; details: Record<string, unknown>; organizationId: string | null; reviewNote: string | null; submittedAt: string | null; reviewedAt: string | null; createdAt: string; updatedAt: string }
 export interface CourseInput { title: string; slug: string; shortDescription: string; description: string; learningObjectives: string[]; prerequisites: string[]; category: string; subcategory?: string; difficulty: Course["difficulty"]; language: string; thumbnailReference?: string; estimatedDurationMinutes: number; tags: string[]; pricing?: CoursePricingDto }
 export interface MediaUploadGrant { intentId: string; uploadUrl: string; expiresAt: string; maxSizeBytes: number }
 interface Envelope<T> { data: T }
@@ -54,7 +78,7 @@ interface CoursePage { items: Course[]; nextCursor: string | null; hasMore: bool
 export const api = createApi({
   reducerPath: "api",
   baseQuery: baseQueryWithCsrf,
-  tagTypes: ["Session", "Organizations", "Course", "ManagedCourses", "Enrollments", "Lessons", "Assessments", "AssessmentAttempts", "Certificates", "Completion", "Cart", "Purchases", "Social", "Jobs"],
+  tagTypes: ["Session", "Organizations", "Course", "ManagedCourses", "Enrollments", "Lessons", "Assessments", "AssessmentAttempts", "Certificates", "Completion", "Cart", "Purchases", "Social", "Jobs", "Onboarding", "AdminUsers"],
   endpoints: (build) => ({
     socialFeed: build.query<Envelope<{ items: SocialPost[]; hasMore: boolean; nextCursor: string | null }>, string | void>({ query: (cursor) => ({ url: "/social/feed", params: cursor ? { cursor } : undefined }), providesTags: ["Social"] }),
     socialProfile: build.query<Envelope<{ user: { id: string; displayName: string }; profile: SocialProfile | null }>, void>({ query: () => "/social/profile", providesTags: ["Social"] }),
@@ -92,6 +116,7 @@ export const api = createApi({
     updateSocialMessage: build.mutation<Envelope<SocialMessage>, { messageId: string; body: string }>({ query: ({ messageId, body }) => ({ url: `/messages/${messageId}`, method: "PATCH", body: { body } }), invalidatesTags: ["Social"] }),
     deleteSocialMessage: build.mutation<void, string>({ query: (messageId) => ({ url: `/messages/${messageId}`, method: "DELETE" }), invalidatesTags: ["Social"] }),
     currentUser: build.query<Envelope<{ user: User }>, void>({ query: () => "/auth/me", providesTags: ["Session"] }),
+    updateCurrentUser: build.mutation<Envelope<{ user: User }>, { displayName: string }>({ query: (body) => ({ url: "/auth/me", method: "PATCH", body }), invalidatesTags: ["Session"] }),
     myCertificates: build.query<Envelope<CertificateRecord[]>, void>({ query: () => "/certificates/me", providesTags: ["Certificates"] }),
     courseCompletion: build.query<Envelope<CourseCompletionStatus>, string>({ query: (courseId) => `/courses/${courseId}/completion`, providesTags: (_r, _e, id) => [{ type: "Completion", id }] }),
     instructorCertificates: build.query<Envelope<CertificateRecord[]>, string>({ query: (courseId) => `/instructor/courses/${courseId}/certificates`, providesTags: (_r, _e, id) => [{ type: "Certificates", id }] }),
@@ -108,18 +133,100 @@ export const api = createApi({
     register: build.mutation<Envelope<{ message: string }>, { email: string; displayName: string; password: string }>({
       query: (body) => ({ url: "/auth/register", method: "POST", body }),
     }),
+    previewInvitation: build.query<Envelope<{ organizationName: string; organizationKind: string; email: string; roles: string[]; expiresAt: string; existingAccount: boolean; accountSuspended: boolean }>, string>({
+      query: (token) => ({ url: "/auth/invitations/preview", params: { token } }),
+    }),
+    acceptInvitationWithPassword: build.mutation<Envelope<{ activated: boolean; organizationName: string; roles: string[] }>, { token: string; displayName?: string; password: string }>({
+      query: (body) => ({ url: "/auth/invitations/accept", method: "POST", body }),
+    }),
+    adminOverview: build.query<Envelope<{ totalUsers: number; suspendedUsers: number; instructors: number; recruiters: number; organizations: number; pendingInvitations: number; recentAuditEvents: number }>, void>({
+      query: () => "/admin/overview",
+      providesTags: ["AdminUsers"],
+    }),
+    adminUsers: build.query<Envelope<{ id: string; email: string; displayName: string; status: "active" | "suspended"; createdAt: string; isPlatformAdmin: boolean; memberships: { id: string; organizationId: string; organizationName: string; organizationKind: string; roles: string[] }[] }[]>, { role?: string; status?: "active" | "suspended"; search?: string } | void>({
+      query: (params) => ({ url: "/admin/users", ...(params ? { params } : {}) }),
+      providesTags: ["AdminUsers"],
+    }),
+    adminUpdateUserStatus: build.mutation<Envelope<{ id: string; status: string }>, { userId: string; status: "active" | "suspended" }>({
+      query: ({ userId, status }) => ({ url: `/admin/users/${userId}/status`, method: "PATCH", body: { status } }),
+      invalidatesTags: ["AdminUsers"],
+    }),
+    adminOrganizations: build.query<Envelope<{ id: string; name: string; slug: string; kind: string; status: string; activeMembers: number; createdAt: string }[]>, void>({
+      query: () => "/admin/organizations",
+      providesTags: ["AdminUsers"],
+    }),
+    adminCreateOrganization: build.mutation<Envelope<{ organization: { id: string; name: string; slug: string; kind: string }; adminInvitation: { id: string; devInviteUrl?: string; deliveredByEmail: boolean } | null }>, { name: string; slug: string; kind: "company" | "institution" | "program"; adminEmail?: string }>({
+      query: (body) => ({ url: "/admin/organizations", method: "POST", body }),
+      invalidatesTags: ["AdminUsers", "Organizations"],
+    }),
+    adminInvitations: build.query<Envelope<{ id: string; organizationId: string; organizationName: string; email: string; roles: string[]; status: string; invitedBy: string; expiresAt: string; acceptedAt: string | null; createdAt: string }[]>, void>({
+      query: () => "/admin/invitations",
+      providesTags: ["AdminUsers"],
+    }),
+    adminCreateInvitation: build.mutation<Envelope<{ id: string; organizationName: string; email: string; roles: string[]; expiresAt: string; deliveredByEmail: boolean; devInviteUrl?: string }>, { organizationId: string; email: string; roles: string[] }>({
+      query: (body) => ({ url: "/admin/invitations", method: "POST", body }),
+      invalidatesTags: ["AdminUsers"],
+    }),
+    adminRevokeInvitation: build.mutation<Envelope<{ id: string; status: string }>, string>({
+      query: (invitationId) => ({ url: `/admin/invitations/${invitationId}`, method: "DELETE" }),
+      invalidatesTags: ["AdminUsers"],
+    }),
+    adminAuditLogs: build.query<Envelope<{ id: string; action: string; resourceType: string; resourceId: string | null; actorName: string; organizationName: string | null; occurredAt: string }[]>, void>({
+      query: () => "/admin/audit-logs",
+      providesTags: ["AdminUsers"],
+    }),
+    adminCourses: build.query<Envelope<{ id: string; title: string; slug: string; status: string; difficulty: string; category: string; pricingMode: string; pricePaise: number; organizationName: string; instructorName: string; enrollmentsCount: number; updatedAt: string }[]>, void>({
+      query: () => "/admin/courses",
+      providesTags: ["AdminUsers"],
+    }),
+    adminCommerce: build.query<Envelope<{ ordersCount: number; capturedPaymentsCount: number; grossRevenuePaise: number; refundsCount: number; recentOrders: { id: string; orderNumber: string; status: string; totalPaise: number; buyerName: string; buyerEmail: string; createdAt: string }[] }>, void>({
+      query: () => "/admin/commerce",
+      providesTags: ["AdminUsers"],
+    }),
+    organizationDetail: build.query<Envelope<{ organization: { id: string; name: string; slug: string; kind: string; status: string; settings: Record<string, unknown>; createdAt: string } }>, string>({
+      query: (organizationId) => `/organizations/${organizationId}`,
+      providesTags: (_r, _e, id) => [{ type: "Organizations", id }],
+    }),
+    updateOrganization: build.mutation<Envelope<{ organization: { id: string; name: string; settings: Record<string, unknown> } }>, { organizationId: string; name?: string; settings?: Record<string, unknown> }>({
+      query: ({ organizationId, ...body }) => ({ url: `/organizations/${organizationId}`, method: "PATCH", body }),
+      invalidatesTags: (_r, _e, arg) => ["Organizations", { type: "Organizations", id: arg.organizationId }],
+    }),
+    organizationMembers: build.query<Envelope<{ items: { id: string; userId: string; roles: OrganizationRole[]; joinedAt: string }[]; hasMore: boolean; nextCursor: string | null }>, string>({
+      query: (organizationId) => `/organizations/${organizationId}/members?limit=50`,
+      providesTags: (_r, _e, id) => [{ type: "Organizations", id: `members-${id}` }],
+    }),
+    inviteOrganizationMember: build.mutation<Envelope<{ id: string; expiresAt: string }>, { organizationId: string; email: string; roles: OrganizationRole[] }>({
+      query: ({ organizationId, ...body }) => ({ url: `/organizations/${organizationId}/invitations`, method: "POST", body }),
+      invalidatesTags: (_r, _e, arg) => [{ type: "Organizations", id: `members-${arg.organizationId}` }],
+    }),
+    updateOrganizationMemberRoles: build.mutation<Envelope<{ id: string; userId: string; roles: OrganizationRole[] }>, { organizationId: string; userId: string; roles: OrganizationRole[] }>({
+      query: ({ organizationId, userId, roles }) => ({ url: `/organizations/${organizationId}/members/${userId}`, method: "PATCH", body: { roles } }),
+      invalidatesTags: (_r, _e, arg) => ["Organizations", { type: "Organizations", id: `members-${arg.organizationId}` }],
+    }),
+    removeOrganizationMember: build.mutation<void, { organizationId: string; userId: string }>({
+      query: ({ organizationId, userId }) => ({ url: `/organizations/${organizationId}/members/${userId}`, method: "DELETE" }),
+      invalidatesTags: (_r, _e, arg) => ["Organizations", { type: "Organizations", id: `members-${arg.organizationId}` }],
+    }),
+    myOnboardingRequests: build.query<Envelope<OnboardingRequest[]>, void>({ query: () => "/onboarding/requests", providesTags: ["Onboarding"] }),
+    submitOnboardingRequest: build.mutation<Envelope<OnboardingRequest>, { type: OnboardingType; details: Record<string, unknown> }>({ query: (body) => ({ url: "/onboarding/requests", method: "POST", body }), invalidatesTags: ["Onboarding"] }),
+    pendingOnboardingRequests: build.query<Envelope<(OnboardingRequest & { applicant: { id: string; emailNormalized: string; displayName: string }; organizations: { id: string; name: string; kind: string }[] })[]>, void>({ query: () => "/admin/onboarding/requests", providesTags: ["Onboarding"] }),
+    reviewOnboardingRequest: build.mutation<Envelope<OnboardingRequest>, { requestId: string; decision: "APPROVED" | "REJECTED"; organizationId?: string; note?: string }>({ query: ({ requestId, ...body }) => ({ url: `/admin/onboarding/requests/${requestId}`, method: "PATCH", body }), invalidatesTags: ["Onboarding", "Organizations"] }),
     requestAccountRecovery: build.mutation<Envelope<{ message: string }>, { email: string }>({
       query: (body) => ({ url: "/auth/recovery", method: "POST", body }),
     }),
     confirmAccountRecovery: build.mutation<Envelope<{ reset: boolean }>, { token: string; password: string }>({
       query: (body) => ({ url: "/auth/recovery/confirm", method: "POST", body }),
     }),
-    mfaStatus: build.query<Envelope<{ enabled: boolean }>, void>({ query: () => "/auth/mfa/totp", providesTags: ["Session"] }),
+    mfaStatus: build.query<Envelope<{ enabled: boolean; required: boolean }>, void>({ query: () => "/auth/mfa/totp", providesTags: ["Session"] }),
     beginMfaSetup: build.mutation<Envelope<{ secret: string; otpauthUri: string }>, void>({
       query: () => ({ url: "/auth/mfa/totp/setup", method: "POST" }),
     }),
     confirmMfaSetup: build.mutation<Envelope<{ enabled: true; recoveryCodes: string[] }>, { code: string }>({
       query: (body) => ({ url: "/auth/mfa/totp/confirm", method: "POST", body }),
+      invalidatesTags: ["Session"],
+    }),
+    disableMfa: build.mutation<Envelope<{ enabled: false; sessionsRevoked: true }>, { password: string; totpCode?: string; recoveryCode?: string }>({
+      query: (body) => ({ url: "/auth/mfa/totp/disable", method: "POST", body }),
       invalidatesTags: ["Session"],
     }),
     rotateSession: build.mutation<void, void>({
@@ -197,11 +304,16 @@ export const api = createApi({
     moveLesson: build.mutation<Envelope<{ lesson: ManagedLesson }>, { courseId: string; lessonId: string; sectionId: string | null; position: number }>({ query: ({ courseId, lessonId, sectionId, position }) => ({ url: `/instructor/courses/${courseId}/lessons/${lessonId}/move`, method: "PUT", body: { sectionId, position } }), invalidatesTags: (_result, _error, arg) => [{ type: "Course", id: arg.courseId }, { type: "Lessons", id: arg.courseId }] }),
     enroll: build.mutation<Envelope<{ enrollment: Enrollment; created: boolean }>, string>({ query: (id) => ({ url: `/courses/${id}/enrollments`, method: "POST" }), invalidatesTags: ["Enrollments", "Course"] }),
     myEnrollments: build.query<Envelope<{ enrollments: { enrollment: Enrollment; course: Course }[] }>, void>({ query: () => "/users/me/enrollments", providesTags: ["Enrollments"] }),
+    studentOverview: build.query<Envelope<{ recentLessons: { lessonId: string; lessonTitle: string; contentType: string; courseId: string; courseTitle: string; enrollmentId: string; isComplete: boolean; lastAccessedAt: string }[]; upcomingAssessments: { id: string; title: string; type: string; courseId: string; courseTitle: string; enrollmentId: string; availableUntil: string | null; attemptLimit: number; attemptsUsed: number; totalMarks: number }[]; grades: { attemptId: string; assessmentId: string; assessmentTitle: string; type: string; courseId: string; courseTitle: string; enrollmentId: string; state: string; gradingStatus: string; marksAwarded: number | null; totalMarks: number; percentage: number | null; passed: boolean | null; feedback: string; submittedAt: string | null; gradedAt: string | null }[] }>, void>({ query: () => "/users/me/student-overview", providesTags: ["Enrollments", "AssessmentAttempts"] }),
+    studentAssignments: build.query<Envelope<{ id: string; title: string; description: string; instructions: string; courseId: string; enrollmentId: string; courseTitle: string; availableUntil: string | null; totalMarks: number; attemptLimit: number; attemptsRemaining: number; currentlyAvailable: boolean; status: "not_started" | "overdue" | "submitted" | "graded"; latestAttempt: { id: string; attemptNumber: number; state: string; gradingStatus: string; marksAwarded: number | null; feedback: string | null; submittedAt: string | null; gradedAt: string | null } | null; resubmissionAllowed: boolean }[]>, void>({ query: () => "/users/me/assignments", providesTags: ["AssessmentAttempts"] }),
     myEnrollment: build.query<Envelope<{ enrollment: Enrollment; course: Course; lessons: LessonMetadata[] }>, string>({ query: (id) => `/users/me/enrollments/${id}`, providesTags: (_result, _error, id) => [{ type: "Enrollments", id }] }),
     lessonContent: build.query<Envelope<{ lesson: LessonInput & { id: string; position: number } }>, { courseId: string; lessonId: string }>({ query: ({ courseId, lessonId }) => `/courses/${courseId}/lessons/${lessonId}`, providesTags: (_result, _error, arg) => [{ type: "Lessons", id: arg.lessonId }] }),
     completeLesson: build.mutation<Envelope<{ enrollment: Enrollment; progress: { lessonId: string; isComplete: boolean; completedAt: string }; course: Course }>, { courseId: string; lessonId: string }>({ query: ({ courseId, lessonId }) => ({ url: `/courses/${courseId}/lessons/${lessonId}/progress`, method: "PUT" }), invalidatesTags: ["Enrollments", "Course"] }),
     recordVideoProgress: build.mutation<Envelope<{ progress: { lessonId: string; durationSeconds: number; watchedSeconds: number; completionThresholdSeconds: number } }>, { courseId: string; lessonId: string; positionSeconds: number }>({ query: ({ courseId, lessonId, positionSeconds }) => ({ url: `/courses/${courseId}/lessons/${lessonId}/video-progress`, method: "PUT", body: { positionSeconds } }), invalidatesTags: (_result, _error, arg) => [{ type: "Enrollments" }, { type: "Lessons", id: arg.lessonId }] }),
     createMediaUploadGrant: build.mutation<Envelope<{ grant: MediaUploadGrant }>, { courseId: string; lessonId: string; purpose: "video" | "document" | "resource"; fileName: string; contentType: string; sizeBytes: number }>({ query: ({ courseId, lessonId, ...body }) => ({ url: `/instructor/courses/${courseId}/lessons/${lessonId}/media-upload-grants`, method: "POST", body }), invalidatesTags: (_result, _error, arg) => [{ type: "Lessons", id: arg.courseId }] }),
+    createAssignmentUploadGrant: build.mutation<Envelope<{ grant: MediaUploadGrant }>, { courseId: string; attemptId: string; fileName: string; contentType: string; sizeBytes: number }>({ query: ({ courseId, attemptId, ...body }) => ({ url: `/courses/${courseId}/assignment-attempts/${attemptId}/attachment-grants`, method: "POST", body }), invalidatesTags: (_r, _e, arg) => [{ type: "AssessmentAttempts", id: arg.attemptId }] }),
+    assignmentAttachmentAccess: build.query<Envelope<{ grant: { url: string; expiresAt: string } }>, string>({ query: (assetId) => `/assignment-attachments/${assetId}/access`, providesTags: (_r, _e, id) => [{ type: "AssessmentAttempts", id }] }),
+    removeAssignmentAttachment: build.mutation<Envelope<{ removed: boolean }>, string>({ query: (assetId) => ({ url: `/assignment-attachments/${assetId}`, method: "DELETE" }), invalidatesTags: ["AssessmentAttempts"] }),
     studentMediaAccess: build.query<Envelope<{ grant: { url: string; expiresAt: string } }>, { courseId: string; lessonId: string; assetId: string; disposition?: "inline" | "attachment" }>({ query: ({ courseId, lessonId, assetId, disposition = "inline" }) => ({ url: `/courses/${courseId}/lessons/${lessonId}/media-assets/${assetId}/access`, params: { disposition } }) }),
     studentAssessments: build.query<Envelope<{ assessments: AssessmentSummary[] }>, string>({ query: (courseId) => `/courses/${courseId}/assessments`, transformResponse: (response: Envelope<AssessmentSummary[]>) => ({ data: { assessments: response.data } }), providesTags: (_result, _error, courseId) => [{ type: "Assessments", id: courseId }] }),
     instructorAssessments: build.query<Envelope<{ assessments: AssessmentSummary[] }>, string>({ query: (courseId) => `/instructor/courses/${courseId}/assessments`, transformResponse: (response: Envelope<AssessmentSummary[]>) => ({ data: { assessments: response.data } }), providesTags: (_result, _error, courseId) => [{ type: "Assessments", id: courseId }] }),
@@ -229,11 +341,11 @@ export const {
   useSocialFeedQuery, useLazySocialFeedQuery, useSocialProfileQuery, useSaveSocialProfileMutation, useCreateSocialPostMutation, useUpdateSocialPostMutation, useDeleteSocialPostMutation, useSocialCommentsQuery, useCreateSocialCommentMutation, useUpdateSocialCommentMutation, useDeleteSocialCommentMutation, useSocialCommunitiesQuery, useCreateSocialCommunityMutation, useJoinSocialCommunityMutation, useSocialCommunityMembersQuery, useSocialCommunityRequestsQuery, useRespondSocialMembershipMutation, useRemoveSocialCommunityMemberMutation, useSocialNotificationsQuery, useMarkSocialNotificationReadMutation, useMarkAllSocialNotificationsReadMutation, useSocialNotificationPreferencesQuery, useSaveSocialNotificationPreferencesMutation, useSocialPeopleQuery, useSocialConnectionRequestsQuery, useSocialConnectionsQuery, useSendSocialConnectionRequestMutation, useRespondSocialConnectionMutation, useRemoveSocialConnectionMutation, useConversationsQuery, useConversationMessagesQuery, useCreateConversationMutation, useSendSocialMessageMutation, useUpdateSocialMessageMutation, useDeleteSocialMessageMutation, useMarkConversationReadMutation,
   useCareerProfileQuery, useSaveCareerProfileMutation, useJobSearchQuery, useLazyJobSearchQuery, useJobListingQuery, useSavedJobsQuery, useSaveJobMutation, useUnsaveJobMutation, useApplyToJobMutation, useMyApplicationsQuery, useWithdrawApplicationMutation, useApplicationEventsQuery, useCandidateInterviewsQuery,
   useCompanyRecruitmentProfileQuery, useSaveCompanyRecruitmentProfileMutation, useRecruiterListingsQuery, useCreateRecruiterListingMutation, useUpdateRecruiterListingMutation, useDuplicateRecruiterListingMutation, useDeleteRecruiterListingMutation, useRecruiterListingActionMutation, useRecruiterApplicationsQuery, useUpdateRecruiterApplicationMutation, useRecruiterNotesQuery, useAddRecruiterNoteMutation, useCreateJobInterviewMutation, useRecruiterInterviewsQuery, useUpdateRecruiterInterviewMutation, usePendingJobModerationQuery, useModerateJobMutation,
-  useCurrentUserQuery, useLoginMutation, useRegisterMutation, useRequestAccountRecoveryMutation, useConfirmAccountRecoveryMutation, useMfaStatusQuery, useBeginMfaSetupMutation, useConfirmMfaSetupMutation, useRotateSessionMutation, useLogoutMutation, useMyOrganizationsQuery, useDiscoverCoursesQuery, usePublishedCourseQuery, useManagedCoursesQuery, useManagedCourseQuery,
+  useCurrentUserQuery, useUpdateCurrentUserMutation, useStudentOverviewQuery, useStudentAssignmentsQuery, useLoginMutation, useRegisterMutation, usePreviewInvitationQuery, useAcceptInvitationWithPasswordMutation, useAdminOverviewQuery, useAdminUsersQuery, useAdminUpdateUserStatusMutation, useAdminOrganizationsQuery, useAdminCreateOrganizationMutation, useAdminInvitationsQuery, useAdminCreateInvitationMutation, useAdminRevokeInvitationMutation, useAdminAuditLogsQuery, useAdminCoursesQuery, useAdminCommerceQuery, useOrganizationDetailQuery, useUpdateOrganizationMutation, useOrganizationMembersQuery, useInviteOrganizationMemberMutation, useUpdateOrganizationMemberRolesMutation, useRemoveOrganizationMemberMutation, useMyOnboardingRequestsQuery, useSubmitOnboardingRequestMutation, usePendingOnboardingRequestsQuery, useReviewOnboardingRequestMutation, useRequestAccountRecoveryMutation, useConfirmAccountRecoveryMutation, useMfaStatusQuery, useBeginMfaSetupMutation, useConfirmMfaSetupMutation, useDisableMfaMutation, useRotateSessionMutation, useLogoutMutation, useMyOrganizationsQuery, useDiscoverCoursesQuery, usePublishedCourseQuery, useManagedCoursesQuery, useManagedCourseQuery,
   useCartQuery, useAddCartItemMutation, useRemoveCartItemMutation, useCouponQuoteMutation, useCreateCheckoutOrderMutation, useVerifyCheckoutMutation, usePurchaseHistoryQuery, useRequestRefundMutation, useInstructorRevenueQuery,
   useCreateCourseMutation, useUpdateCourseMutation, usePublishCourseMutation, useArchiveCourseMutation, useManagedLessonsQuery, useCreateLessonMutation,
   useUpdateLessonMutation, useDeleteLessonMutation, useReorderLessonsMutation, useCreateSectionMutation, useUpdateSectionMutation, useDeleteSectionMutation, useReorderSectionsMutation, useMoveLessonMutation, useEnrollMutation, useMyEnrollmentsQuery, useMyEnrollmentQuery,
-  useLessonContentQuery, useCompleteLessonMutation, useRecordVideoProgressMutation, useCreateMediaUploadGrantMutation, useStudentMediaAccessQuery,
+  useLessonContentQuery, useCompleteLessonMutation, useRecordVideoProgressMutation, useCreateMediaUploadGrantMutation, useCreateAssignmentUploadGrantMutation, useAssignmentAttachmentAccessQuery, useRemoveAssignmentAttachmentMutation, useStudentMediaAccessQuery,
   useStudentAssessmentsQuery, useInstructorAssessmentsQuery, useCreateAssessmentMutation, useUpdateAssessmentMutation, usePublishAssessmentMutation,
   useAssessmentQuestionsQuery, useCreateAssessmentQuestionMutation, useUpdateAssessmentQuestionMutation, useDeleteAssessmentQuestionMutation,
   useAssessmentSubmissionsQuery, useAssessmentSubmissionQuery, useGradeAssessmentAnswerMutation, useFinalizeAssessmentGradeMutation,
@@ -267,7 +379,8 @@ export interface QuestionInput { type: "single_choice" | "multiple_select" | "tr
 export interface AssessmentSummary { id: string; title: string; description: string; instructions: string; type: AssessmentInput["type"]; status: "draft" | "published" | "archived"; totalMarks: number; passingPercentage: number; durationMinutes: number | null; attemptLimit: number; availableFrom?: string | null; availableUntil?: string | null; randomizeQuestions?: boolean; attemptCount?: number; attemptsRemaining?: number; activeAttemptId?: string | null; currentlyAvailable?: boolean; allowAnswerReview: boolean; resultVisibility: AssessmentInput["resultVisibility"] }
 export interface AssessmentQuestion { id: string; type: QuestionInput["type"]; text: string; explanation: string; marks: number; position: number; required: boolean; options: QuestionInput["options"]; correctAnswers?: string[]; autoGrade: boolean }
 export interface AssessmentAttempt { id: string; attemptNumber: number; state: string; startedAt: string; expiresAt: string | null; submittedAt: string | null; marksAwarded?: number | null; percentage?: number | null; passed?: boolean | null; feedback?: string; gradingStatus: string; student?: { id: string; displayName: string; email: string } }
-export interface AssessmentAttemptView { assessment: AssessmentSummary; attempt: AssessmentAttempt; questions: (AssessmentQuestion & { answer: string | string[] | null; markedForReview: boolean; marksAwarded?: number | null; feedback?: string })[]; canReview: boolean }
+export interface AssignmentAttachment { id: string; format: string; mimeType: string; sizeBytes: number; createdAt: string; intent: { fileName: string } }
+export interface AssessmentAttemptView { assessment: AssessmentSummary; attempt: AssessmentAttempt; attachments?: AssignmentAttachment[]; questions: (AssessmentQuestion & { answer: string | string[] | null; markedForReview: boolean; marksAwarded?: number | null; feedback?: string })[]; canReview: boolean }
 export interface CertificateRecord { certificateId: string; status: "ISSUED" | "REVOKED" | "EXPIRED"; studentDisplayName: string; courseTitle: string; organizationName: string; issuerDisplayName: string; issuedAt: string; completedAt: string; expiresAt: string | null; revokedAt: string | null; verificationCode?: string }
 export interface CertificateVerification { valid: boolean; status: "INVALID" | "ISSUED" | "REVOKED" | "EXPIRED"; certificate?: Omit<CertificateRecord, "verificationCode"> }
 export interface CourseCompletionStatus { status: "in_progress" | "pending_approval" | "completed"; eligible: boolean; eligibleAt: string | null; completedAt: string | null; policy: unknown; details: unknown }

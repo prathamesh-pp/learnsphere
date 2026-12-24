@@ -3,6 +3,7 @@ import type { AppConfig } from "../config/env.js";
 export interface EmailProvider {
   readonly isConfigured: boolean;
   sendPasswordResetEmail(input: { to: string; resetUrl: string; expiresInMinutes: number }): Promise<void>;
+  sendInvitationEmail?(input: { to: string; inviteUrl: string; organizationName: string; roles: string[]; expiresInDays: number }): Promise<void>;
 }
 
 let warnedUnconfigured = false;
@@ -51,6 +52,34 @@ export class ResendEmailProvider implements EmailProvider {
 
     if (!response.ok) {
       throw new Error(`Resend delivery failed with status ${response.status}`);
+    }
+  }
+
+  async sendInvitationEmail(input: { to: string; inviteUrl: string; organizationName: string; roles: string[]; expiresInDays: number }): Promise<void> {
+    const response = await this.fetchImpl("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: this.fromEmail,
+        to: [input.to],
+        subject: `You're invited to join ${input.organizationName} on LearnSphere`,
+        text: [
+          `An administrator invited you to join ${input.organizationName} on LearnSphere.`,
+          `Assigned role(s): ${input.roles.join(", ")}`,
+          `Use this single-use link within ${input.expiresInDays} days to activate your account and set your password:`,
+          input.inviteUrl,
+          "",
+          "If you did not expect this invitation, you can safely ignore this email.",
+        ].join("\n"),
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    if (!response.ok) {
+      throw new Error(`Resend invitation delivery failed with status ${response.status}`);
     }
   }
 }

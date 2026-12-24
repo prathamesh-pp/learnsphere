@@ -10,6 +10,7 @@
     "db:deploy": "prisma migrate deploy --schema prisma/schema.prisma",
     "db:status": "prisma migrate status --schema prisma/schema.prisma",
     "db:seed": "prisma db seed --schema prisma/schema.prisma",
+    "local:recover-organization-admin": "tsx src/scripts/recover-local-organization-admin.ts",
     "db:studio": "prisma studio --schema prisma/schema.prisma",
     "prebuild": "npm run db:generate",
     "build": "tsc -p tsconfig.json",

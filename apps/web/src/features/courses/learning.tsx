@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useCompleteLessonMutation, useCourseCompletionQuery, useLessonContentQuery, useMyEnrollmentQuery, useMyEnrollmentsQuery, useRecordVideoProgressMutation, useStudentMediaAccessQuery } from "../../services/api";
 import { message } from "../../App";
 
@@ -32,6 +32,7 @@ function ProtectedDownloadLink({ courseId, lessonId, assetId, fileName }: { cour
 
 export function LearningPage() {
   const { enrollmentId = "" } = useParams();
+  const [params, setParams] = useSearchParams();
   const query = useMyEnrollmentQuery(enrollmentId, { skip: !enrollmentId });
   const completion = useCourseCompletionQuery(query.data?.data.course.id ?? "", { skip: !query.data });
   const [complete, result] = useCompleteLessonMutation();
@@ -40,7 +41,12 @@ export function LearningPage() {
   const lastVideoReport = useRef({ position: 0, lessonId: "" });
   const [videoUnavailable, setVideoUnavailable] = useState(false);
   const enrollment = query.data?.data.enrollment; const lessons = query.data?.data.lessons ?? [];
-  const selected = lessons.find((lesson) => lesson.id === activeLesson) ?? lessons[0];
+  const requestedLessonId = params.get("lessonId") ?? "";
+  const resumeLesson = lessons.find((lesson) => lesson.progress?.lastAccessedAt) ?? lessons.find((lesson) => !lesson.progress?.isComplete) ?? lessons[0];
+  const selected =
+    (activeLesson ? lessons.find((lesson) => lesson.id === activeLesson) : undefined) ??
+    (requestedLessonId ? lessons.find((lesson) => lesson.id === requestedLessonId) : undefined) ??
+    resumeLesson;
   const content = useLessonContentQuery({ courseId: query.data?.data.course.id ?? "", lessonId: selected?.id ?? "" }, { skip: !query.data || !selected });
   const loadedLesson = content.data?.data.lesson;
   const protectedAssetId = loadedLesson?.contentData?.type === "video" && loadedLesson.contentData.source === "asset" ? loadedLesson.contentData.assetId : loadedLesson?.contentData?.type === "document" ? loadedLesson.contentData.assetId : "";
@@ -48,7 +54,14 @@ export function LearningPage() {
   if (query.isLoading) return <div className="center-state"><span className="spinner" />Opening your course…</div>;
   if (!enrollment || !query.data) return <main className="page-wrap"><div className="notice error">{query.isError ? message(query.error) : "This enrollment is unavailable."}</div><Link to="/learn">Back to learning</Link></main>;
   const course = query.data.data.course; const lesson = loadedLesson;
-  const renderLessonButton = (item: (typeof lessons)[number], index: number) => <button aria-current={selected?.id === item.id ? "true" : undefined} className={`sidebar-lesson ${selected?.id === item.id ? "selected" : ""}`} key={item.id} onClick={() => { lastVideoReport.current = { position: 0, lessonId: "" }; setVideoUnavailable(false); setActiveLesson(item.id); }}><span className={`lesson-check ${item.progress?.isComplete ? "done" : ""}`}>{item.progress?.isComplete ? "✓" : String(index + 1).padStart(2, "0")}</span><span><b>{item.title}</b><small>{item.estimatedDurationMinutes} min</small></span></button>;
+  const selectLesson = (lessonId: string) => {
+    if (!lessons.some((item) => item.id === lessonId)) return;
+    lastVideoReport.current = { position: 0, lessonId: "" };
+    setVideoUnavailable(false);
+    setActiveLesson(lessonId);
+    setParams((current) => { const next = new URLSearchParams(current); next.set("lessonId", lessonId); return next; }, { replace: true });
+  };
+  const renderLessonButton = (item: (typeof lessons)[number], index: number) => <button aria-current={selected?.id === item.id ? "true" : undefined} className={`sidebar-lesson ${selected?.id === item.id ? "selected" : ""}`} key={item.id} onClick={() => selectLesson(item.id)}><span className={`lesson-check ${item.progress?.isComplete ? "done" : ""}`}>{item.progress?.isComplete ? "✓" : String(index + 1).padStart(2, "0")}</span><span><b>{item.title}</b><small>{item.estimatedDurationMinutes} min</small></span></button>;
   const selectedIndex = selected ? lessons.findIndex((item) => item.id === selected.id) : -1;
   const isVideo = lesson?.contentType === "video" || lesson?.contentType === "external_video";
   const videoDuration = lesson?.contentData?.type === "video" ? lesson.contentData.durationSeconds : (lesson?.estimatedDurationMinutes ?? 0) * 60;
@@ -64,6 +77,6 @@ export function LearningPage() {
               : lesson.contentData?.type === "document" ? <div className="private-media-document">{privateAccess.isLoading && <p role="status">Preparing secure document access…</p>}{privateAccess.isError && <p className="notice error" role="alert">Document access expired or is unavailable. <button className="button quiet compact" onClick={() => void privateAccess.refetch()}>Retry</button></p>}{privateAccess.data && <><iframe title={lesson.contentData.fileName} src={privateAccess.data.data.grant.url} loading="lazy" /><ProtectedDownloadLink courseId={course.id} lessonId={lesson.id} assetId={lesson.contentData.assetId} fileName={lesson.contentData.fileName} /></>}</div>
                 : lesson.contentData?.type === "resource" ? <div className="private-media-resources">{lesson.contentData.files.map((file) => <div key={file.assetId}><b>{file.title}</b>{file.description && <p>{file.description}</p>}<ProtectedDownloadLink courseId={course.id} lessonId={lesson.id} assetId={file.assetId} fileName={file.fileName} /></div>)}</div>
                 : lesson.externalUrl ? <a href={lesson.externalUrl} target="_blank" rel="noopener noreferrer">Open lesson resource ↗</a> : lesson.resourceLinks?.map((link) => <p key={link.url}><a href={link.url} target="_blank" rel="noopener noreferrer">{link.title} ↗</a></p>)}</div>
-      <div className="lesson-footer"><span className="muted">{selected.progress?.isComplete ? "Lesson completed" : isVideo && !watchThresholdMet ? `Watch at least 90% to complete (${Math.floor(watchedSeconds)} / ${videoDuration} seconds).` : filesUnavailable ? "Private file delivery is not configured." : "Your progress is saved when you complete the lesson."}</span><div className="lesson-navigation"><button className="button quiet" disabled={selectedIndex <= 0} onClick={() => { lastVideoReport.current = { position: 0, lessonId: "" }; setVideoUnavailable(false); setActiveLesson(lessons[selectedIndex - 1]!.id); }}>Previous</button><button className="button primary" disabled={selected.progress?.isComplete || result.isLoading || !watchThresholdMet || Boolean(filesUnavailable)} onClick={() => void complete({ courseId: course.id, lessonId: selected.id })}>{selected.progress?.isComplete ? "✓ Completed" : result.isLoading ? "Saving progress…" : "Mark as complete"}</button><button className="button secondary" disabled={selectedIndex < 0 || selectedIndex >= lessons.length - 1} onClick={() => { lastVideoReport.current = { position: 0, lessonId: "" }; setVideoUnavailable(false); setActiveLesson(lessons[selectedIndex + 1]!.id); }}>Next</button></div></div>{result.isError && <p className="inline-error" role="alert">{message(result.error)}</p>}{videoResult.isError && <p className="inline-error" role="alert">Video playback progress could not be saved.</p>}</>}
+      <div className="lesson-footer"><span className="muted">{selected.progress?.isComplete ? "Lesson completed" : isVideo && !watchThresholdMet ? `Watch at least 90% to complete (${Math.floor(watchedSeconds)} / ${videoDuration} seconds).` : filesUnavailable ? "Private file delivery is not configured." : "Your progress is saved when you complete the lesson."}</span><div className="lesson-navigation"><button className="button quiet" disabled={selectedIndex <= 0} onClick={() => { selectLesson(lessons[selectedIndex - 1]!.id); }}>Previous</button><button className="button primary" disabled={selected.progress?.isComplete || result.isLoading || !watchThresholdMet || Boolean(filesUnavailable)} onClick={() => void complete({ courseId: course.id, lessonId: selected.id })}>{selected.progress?.isComplete ? "✓ Completed" : result.isLoading ? "Saving progress…" : "Mark as complete"}</button><button className="button secondary" disabled={selectedIndex < 0 || selectedIndex >= lessons.length - 1} onClick={() => { selectLesson(lessons[selectedIndex + 1]!.id); }}>Next</button></div></div>{result.isError && <p className="inline-error" role="alert">{message(result.error)}</p>}{videoResult.isError && <p className="inline-error" role="alert">Video playback progress could not be saved.</p>}</>}
   </article></div></main>;
 }

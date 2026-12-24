@@ -31,6 +31,7 @@ export function createCourseRouter(config: AppConfig) {
   router.delete("/instructor/courses/:courseId/lessons/:lessonId", requireManagedCourse(config, true), controller.deleteLesson);
   router.post("/courses/:courseId/enrollments", controller.enroll);
   router.get("/users/me/enrollments", controller.enrollments);
+  router.get("/users/me/student-overview", controller.studentOverview);
   router.get("/users/me/enrollments/:enrollmentId", controller.enrollment);
   router.get("/courses/:courseId/lessons/:lessonId", controller.lesson);
   router.get("/courses/:courseId/lessons/:lessonId/media-assets/:assetId/access", controller.studentMediaAccess);

@@ -10,7 +10,7 @@ import {
 } from "./private-asset-storage.service.js";
 import { maxMediaBytes } from "../validators/media.validators.js";
 
-export type MediaPurposeType = "video" | "document" | "resource";
+export type MediaPurposeType = "video" | "document" | "resource" | "assignment";
 export type MediaDisposition = "inline" | "attachment";
 
 export class PrismaMediaError extends Error {
@@ -226,6 +226,26 @@ export class PrismaMediaService {
     );
   }
 
+  async createAssignmentUploadGrant(actorId: string, courseId: string, attemptId: string, input: { fileName: string; contentType: string; sizeBytes: number }, requestId: string) {
+    assertObjectId(actorId); assertObjectId(courseId); assertObjectId(attemptId);
+    const validated = validateFileNameAndFormat("assignment", input.fileName, input.contentType, input.sizeBytes);
+    return this.prisma.$transaction(async (tx) => {
+      const attempt = await tx.assessmentAttempt.findFirst({ where: { id: attemptId, courseId, studentId: actorId, state: "IN_PROGRESS", assessment: { type: "assignment", status: "published", OR: [{ availableUntil: null }, { availableUntil: { gt: new Date() } }] }, course: { status: "published", ownerScope: "organization" } }, include: { course: { select: { tenantId: true } } } });
+      if (!attempt || !attempt.course.tenantId) throw new PrismaMediaError(404, "NOT_FOUND");
+      const enrollment = await tx.enrollment.findFirst({ where: { tenantId: attempt.tenantId, courseId, studentId: actorId, status: { in: ["active", "completed"] } } });
+      if (!enrollment) throw new PrismaMediaError(404, "NOT_FOUND");
+      const membership = await tx.organizationMembership.findFirst({ where: { tenantId: attempt.tenantId, userId: actorId, status: "active", organization: { status: "active" } }, include: { roleBindings: { select: { role: true } } } });
+      if (!membership || !membership.roleBindings.some((r) => r.role === "STUDENT") || !rolesAllow(membership.roleBindings.map((r) => r.role), "course.read")) throw new PrismaMediaError(404, "NOT_FOUND");
+      const count = await tx.mediaAsset.count({ where: { assessmentAttemptId: attemptId, state: "ready" } });
+      const pending = await tx.mediaUploadIntent.count({ where: { assessmentAttemptId: attemptId, uploaderId: actorId, state: "pending", expiresAt: { gt: new Date() } } });
+      if (count + pending >= 5) throw new PrismaMediaError(409, "ATTACHMENT_LIMIT_REACHED");
+      const intent = await tx.mediaUploadIntent.create({ data: { tenantId: attempt.tenantId, courseId, assessmentAttemptId: attemptId, uploaderId: actorId, purpose: "assignment", resourceType: "raw", deliveryType: "authenticated", fileName: validated.fileName, expectedMimeType: validated.expectedMimeType, expectedExtension: validated.extension, expectedSizeBytes: BigInt(input.sizeBytes), maxSizeBytes: BigInt(validated.maxSizeBytes), publicId: newCloudinaryPublicId(attempt.tenantId, courseId, attemptId), expiresAt: new Date(Date.now() + 10 * 60_000), state: "pending" } });
+      await tx.auditEvent.create({ data: { tenantId: attempt.tenantId, actorId, action: "assignment.attachment.upload_granted", resourceType: "assessmentAttempt", resourceId: attemptId, requestId, metadata: { intentId: intent.id, courseId } } });
+      const request: PrivateUploadRequest = { tenantId: attempt.tenantId, courseId, lessonId: attemptId, actorId, intentId: intent.id, purpose: "assignment", fileName: validated.fileName, contentType: validated.expectedMimeType, sizeBytes: input.sizeBytes, maxSizeBytes: validated.maxSizeBytes, publicId: intent.publicId, resourceType: "raw" };
+      return { ...(await this.storage().createUploadGrant(request)), uploadUrl: `/api/v1/courses/${courseId}/assignment-attempts/${attemptId}/upload-intents/${intent.id}/content` };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
   async uploadAndVerifyLessonMedia(
     actorId: string,
     courseId: string,
@@ -285,6 +305,11 @@ export class PrismaMediaService {
       source.resume();
       throw new PrismaMediaError(409, "MEDIA_INTENT_EXPIRED_OR_USED");
     }
+    if (intent.purpose === "assignment") {
+      source.resume();
+      throw new PrismaMediaError(409, "ASSIGNMENT_INTENT_REQUIRES_ASSIGNMENT_UPLOAD_ROUTE");
+    }
+    const lessonPurpose = intent.purpose;
 
     const request: PrivateUploadRequest = {
       tenantId: intent.tenantId,
@@ -330,7 +355,7 @@ export class PrismaMediaService {
           if (lockedIntent.count !== 1) throw new PrismaMediaError(409, "MEDIA_INTENT_EXPIRED_OR_USED");
 
           const lesson = await tx.lesson.findFirst({
-            where: { id: lessonId, tenantId, courseId: course.id, status: "draft", contentType: intent.purpose },
+            where: { id: lessonId, tenantId, courseId: course.id, status: "draft", contentType: lessonPurpose },
           });
           if (!lesson) throw new PrismaMediaError(409, "MEDIA_INTENT_EXPIRED_OR_USED");
 
@@ -454,6 +479,60 @@ export class PrismaMediaService {
           data: { state: "failed" },
         })
         .catch(() => undefined);
+      throw error;
+    }
+  }
+
+  async uploadAndVerifyAssignmentMedia(actorId: string, courseId: string, attemptId: string, intentId: string, source: Readable, contentLength: number, contentType: string) {
+    assertObjectId(actorId); assertObjectId(courseId); assertObjectId(attemptId); assertObjectId(intentId);
+    const intent = await this.prisma.mediaUploadIntent.findFirst({ where: { id: intentId, uploaderId: actorId, assessmentAttemptId: attemptId, courseId, lessonId: null, purpose: "assignment", state: "pending", expiresAt: { gt: new Date() }, assessmentAttempt: { studentId: actorId, state: "IN_PROGRESS", assessment: { type: "assignment", status: "published" } } } });
+    if (!intent) { source.resume(); throw new PrismaMediaError(409, "MEDIA_INTENT_EXPIRED_OR_USED"); }
+    if (contentLength !== Number(intent.expectedSizeBytes) || contentType.trim().toLowerCase() !== intent.expectedMimeType) { source.resume(); throw new PrismaMediaError(422, "MEDIA_METADATA_MISMATCH"); }
+    const request: PrivateUploadRequest = { tenantId: intent.tenantId, courseId, lessonId: attemptId, actorId, intentId, purpose: "assignment", fileName: intent.fileName, contentType: intent.expectedMimeType, sizeBytes: contentLength, maxSizeBytes: Number(intent.maxSizeBytes), publicId: intent.publicId, resourceType: "raw" };
+    let uploaded: ProviderAsset | undefined;
+    try {
+      uploaded = await this.storage().upload(request, source);
+      const verified = await this.storage().getVerifiedAsset(request, uploaded);
+      verifyProviderMetadata(request, verified);
+      return await this.prisma.$transaction(async (tx) => {
+        const attempt = await tx.assessmentAttempt.findFirst({ where: { id: attemptId, courseId, studentId: actorId, state: "IN_PROGRESS", assessment: { type: "assignment", status: "published" } } });
+        if (!attempt) throw new PrismaMediaError(404, "NOT_FOUND");
+        const consumed = await tx.mediaUploadIntent.updateMany({ where: { id: intentId, uploaderId: actorId, assessmentAttemptId: attemptId, state: "pending", expiresAt: { gt: new Date() } }, data: { state: "finalized", finalizedAt: new Date(), providerAssetId: verified.assetId } });
+        if (consumed.count !== 1) throw new PrismaMediaError(409, "MEDIA_INTENT_EXPIRED_OR_USED");
+        const asset = await tx.mediaAsset.create({ data: { provider: "cloudinary", providerAssetId: verified.assetId, publicId: verified.publicId, tenantId: intent.tenantId, courseId, assessmentAttemptId: attemptId, uploaderId: actorId, intentId, purpose: "assignment", resourceType: "raw", deliveryType: "authenticated", format: verified.format, mimeType: intent.expectedMimeType, sizeBytes: BigInt(verified.sizeBytes), version: verified.version, state: "ready", verifiedAt: new Date() }, select: { id: true, format: true, mimeType: true, sizeBytes: true, state: true } });
+        return { asset: { ...asset, sizeBytes: Number(asset.sizeBytes) } };
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      if (uploaded) await this.storage().deleteAsset({ publicId: uploaded.publicId, resourceType: uploaded.resourceType }).catch(() => undefined);
+      await this.prisma.mediaUploadIntent.updateMany({ where: { id: intentId, state: "pending" }, data: { state: "failed" } }).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  async createAssignmentAttachmentAccess(actorId: string, assetId: string, disposition: MediaDisposition = "attachment") {
+    assertObjectId(actorId); assertObjectId(assetId);
+    const asset = await this.prisma.mediaAsset.findFirst({ where: { id: assetId, purpose: "assignment", state: "ready", deletedAt: null }, include: { assessmentAttempt: { include: { assessment: { include: { course: true } } } } } });
+    if (!asset?.assessmentAttempt) throw new PrismaMediaError(404, "NOT_FOUND");
+    const attempt = asset.assessmentAttempt;
+    if (attempt.studentId !== actorId) {
+      const membership = await this.prisma.organizationMembership.findFirst({ where: { tenantId: attempt.tenantId, userId: actorId, status: "active", organization: { status: "active" } }, include: { roleBindings: { select: { role: true } } } });
+      if (!membership || !rolesAllow(membership.roleBindings.map((r) => r.role), "course.manage") && !(attempt.assessment.course.ownerId === actorId && rolesAllow(membership.roleBindings.map((r) => r.role), "course.manage.own"))) throw new PrismaMediaError(404, "NOT_FOUND");
+    }
+    return this.storage().createDownloadGrant({ publicId: asset.publicId, format: asset.format, resourceType: asset.resourceType as "video" | "raw", disposition });
+  }
+
+  async removeAssignmentAttachment(actorId: string, assetId: string) {
+    assertObjectId(actorId); assertObjectId(assetId);
+    const asset = await this.prisma.mediaAsset.findFirst({ where: { id: assetId, uploaderId: actorId, purpose: "assignment", state: "ready", deletedAt: null, assessmentAttempt: { studentId: actorId, state: "IN_PROGRESS", assessment: { type: "assignment" } } } });
+    if (!asset?.assessmentAttemptId) throw new PrismaMediaError(404, "NOT_FOUND");
+    const claimed = await this.prisma.mediaAsset.updateMany({ where: { id: asset.id, uploaderId: actorId, assessmentAttemptId: asset.assessmentAttemptId, state: "ready", deletedAt: null }, data: { deletionRequestedAt: new Date() } });
+    if (claimed.count !== 1) throw new PrismaMediaError(409, "ATTACHMENT_STATE_CONFLICT");
+    try {
+      await this.storage().deleteAsset({ publicId: asset.publicId, resourceType: asset.resourceType as "video" | "raw" });
+      await this.prisma.mediaAsset.update({ where: { id: asset.id }, data: { state: "deleted", deletedAt: new Date(), deletionRequestedAt: null } });
+      return { removed: true };
+    } catch (error) {
+      await this.prisma.mediaAsset.updateMany({ where: { id: asset.id, deletionRequestedAt: { not: null }, deletedAt: null }, data: { deletionRequestedAt: null } }).catch(() => undefined);
       throw error;
     }
   }
