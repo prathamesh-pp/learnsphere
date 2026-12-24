@@ -41,5 +41,3 @@ test("a different student cannot obtain a private grant for a guessed assignment
   await assert.rejects(api.createAssignmentAttachmentAccess("d".repeat(24), asset.id), (error: unknown) => error instanceof PrismaMediaError && error.status === 404);
   assert.equal(calls.length, 1);
 });
-
-\r\n

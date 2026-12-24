@@ -299,5 +299,3 @@ export function WorkspaceSidebar({
     </aside>
   );
 }
-
-\r\n
