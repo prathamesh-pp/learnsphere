@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Provider } from "react-redux";
 import { RouterProvider, createMemoryRouter } from "react-router-dom";
@@ -20,6 +20,12 @@ vi.mock("./services/api", async (importOriginal) => {
     useRecruiterListingsQuery: () => ({ data: { data: [] }, isLoading: false, isError: false, refetch: vi.fn() }),
     useCompanyRecruitmentProfileQuery: () => ({ data: undefined, isLoading: false, isError: false, refetch: vi.fn() }),
     usePendingJobModerationQuery: () => ({ data: { data: [] }, isLoading: false, isError: false, refetch: vi.fn() }),
+    useDiscoverCoursesQuery: () => ({ data: { data: { items: [], total: 0, pages: 0 } }, isLoading: false, isError: false }),
+    useSocialNotificationsQuery: () => ({ data: { data: { items: [], unreadCount: 2 } }, isLoading: false, isError: false }),
+    useOrganizationDetailQuery: () => ({ data: { data: { organization: { id: "org1", name: "School", slug: "school", kind: "institution", status: "active", settings: {}, createdAt: new Date().toISOString() } } }, isLoading: false, isError: false }),
+    useOrganizationMembersQuery: () => ({ data: { data: { items: [], hasMore: false, nextCursor: null } }, isLoading: false, isError: false }),
+    useAdminOverviewQuery: () => ({ data: { data: { totalUsers: 5, suspendedUsers: 0, instructors: 1, recruiters: 1, organizations: 1, pendingInvitations: 0, recentAuditEvents: 3 } }, isLoading: false, isError: false }),
+    useAdminOrganizationsQuery: () => ({ data: { data: [] }, isLoading: false, isError: false }),
     useLogoutMutation: () => [vi.fn(), { isLoading: false }],
   };
 });
@@ -39,6 +45,29 @@ function renderAt(path: string) {
 }
 
 describe("role-based route protection and navigation", () => {
+  it("routes the landing-page Get started CTA to account registration", () => {
+    mocks.currentUser = { data: undefined, isLoading: false, isError: true, error: { status: 401 }, refetch: vi.fn() };
+    renderAt("/");
+
+    fireEvent.click(screen.getAllByRole("link", { name: /get started/i })[0]!);
+
+    expect(screen.getByRole("heading", { name: "Create your Student account" })).toBeTruthy();
+  });
+
+  it("opens and closes mobile navigation and closes it after choosing a route", () => {
+    mocks.currentUser = { data: undefined, isLoading: false, isError: true, error: { status: 401 }, refetch: vi.fn() };
+    renderAt("/");
+
+    const open = screen.getByRole("button", { name: "Open navigation" });
+    expect(open.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(open);
+    expect(screen.getByRole("button", { name: "Close navigation" }).getAttribute("aria-expanded")).toBe("true");
+
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Main navigation" })).getByRole("link", { name: "Courses" }));
+    expect(screen.getByRole("heading", { name: "Knowledge for your next step." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open navigation" }).getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("redirects unauthenticated users to /login with the deep-link next parameter", () => {
     mocks.currentUser = { data: undefined, isLoading: false, isError: true, error: { status: 401 }, refetch: vi.fn() };
     renderAt("/teach");
@@ -60,6 +89,7 @@ describe("role-based route protection and navigation", () => {
     expect(screen.queryByRole("link", { name: "Teach" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Recruiter" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Moderation" })).toBeNull();
+    expect(within(screen.getByRole("complementary", { name: "Workspace navigation" })).getByRole("link", { name: "Assignments" }).getAttribute("href")).toBe("/assignments");
   });
 
   it("allows an instructor to access /teach and shows Teach nav link", () => {
@@ -111,5 +141,33 @@ describe("role-based route protection and navigation", () => {
     expect(screen.getByRole("link", { name: "Teach" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Recruiter" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Moderation" })).toBeNull();
+    expect(screen.getByLabelText("Switch workspace")).toBeTruthy();
+    expect(screen.getByRole("complementary", { name: "Workspace navigation" })).toBeTruthy();
+  });
+
+  it("allows Organization Admin to access /org with org sidebar and blocks Students", () => {
+    mocks.currentUser = { data: { data: { user: { id: "u6", email: "oa@example.com", displayName: "OrgAdmin", platformPermissions: [] } } }, isLoading: false, isError: false, refetch: vi.fn() };
+    mocks.organizations = { data: { data: { organizations: [{ id: "org1", name: "School", kind: "institution", slug: "school", roles: ["ORGANIZATION_ADMIN"] }] } }, isLoading: false, isError: false, refetch: vi.fn() };
+    renderAt("/org");
+    expect(screen.getByRole("heading", { name: "Organization overview" })).toBeTruthy();
+    expect(within(screen.getByRole("complementary", { name: "Workspace navigation" })).getByRole("link", { name: /Members & roles/i })).toBeTruthy();
+
+    cleanup();
+    mocks.organizations = { data: { data: { organizations: [{ id: "org1", name: "School", kind: "institution", slug: "school", roles: ["STUDENT"] }] } }, isLoading: false, isError: false, refetch: vi.fn() };
+    renderAt("/org");
+    expect(screen.getByRole("heading", { name: "You do not have permission to view this page." })).toBeTruthy();
+  });
+
+  it("allows Platform Admin with users.manage to access /admin/users and blocks Students", () => {
+    mocks.currentUser = { data: { data: { user: { id: "u7", email: "pa@example.com", displayName: "PlatAdmin", platformPermissions: ["users.manage", "jobs.listing.moderate"] } } }, isLoading: false, isError: false, refetch: vi.fn() };
+    mocks.organizations = { data: { data: { organizations: [] } }, isLoading: false, isError: false, refetch: vi.fn() };
+    renderAt("/admin/users");
+    expect(screen.getByRole("heading", { name: "User & Organization Management" })).toBeTruthy();
+    expect(within(screen.getByRole("complementary", { name: "Workspace navigation" })).getByRole("link", { name: /Audit logs/i })).toBeTruthy();
+
+    cleanup();
+    mocks.currentUser = { data: { data: { user: { id: "u1", email: "s@example.com", displayName: "Student", platformPermissions: [] } } }, isLoading: false, isError: false, refetch: vi.fn() };
+    renderAt("/admin/users");
+    expect(screen.getByRole("heading", { name: "You do not have permission to view this page." })).toBeTruthy();
   });
 });

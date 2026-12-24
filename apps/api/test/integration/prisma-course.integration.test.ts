@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
 import { after, afterEach, test } from "node:test";
 import { PrismaAssessmentService } from "../../src/services/prisma-assessment.service.js";
 import { PrismaCertificateService } from "../../src/services/prisma-certificate.service.js";
+import { PrismaMediaService, PrismaMediaError } from "../../src/services/prisma-media.service.js";
 import { PrismaCourseError, PrismaCourseService } from "../../src/services/prisma-course.service.js";
 import { createPostgresTestPrisma, uniqueTestEmail } from "./postgres-test-helper.js";
 
@@ -136,6 +138,59 @@ test("course creation, publishing, ownership, and published retrieval persist co
   );
 });
 
+test("assignment attachments persist to the owned attempt, reject cross-student access, and remove only before submission", async () => {
+  const owner = await createUser("Attachment Instructor");
+  const student = await createUser("Attachment Student");
+  const outsider = await createUser("Attachment Outsider");
+  const organization = await createOrganization(owner.id, ["ORGANIZATION_ADMIN", "INSTRUCTOR"]);
+  await addMember(organization.id, student.id, ["STUDENT"]);
+  const course = await courseService.createCourse(owner.id, organization.id, { title: "Attachment Course", slug: `attachment-${randomUUID()}`, shortDescription: "Attachments", description: "Private assignment attachment integration", category: "Engineering", difficulty: "beginner" }, `req-${runId}`);
+  courseIds.add(course.id);
+  await prisma.lesson.create({ data: { tenantId: organization.id, courseId: course.id, title: "Lesson", contentType: "text", content: "Lesson", position: 1, status: "draft" } });
+  await courseService.publishCourse(owner.id, course.id, `req-${runId}`);
+  await courseService.enrollStudent(student.id, course.id, `req-${runId}`);
+  const assessments = new PrismaAssessmentService(prisma);
+  const assignment = await assessments.createAssessment(owner.id, course.id, { title: "Written work", type: "assignment", passingPercentage: 0, attemptLimit: 2, allowAnswerReview: false, resultVisibility: "after_grading" });
+  await assessments.saveQuestion(owner.id, course.id, assignment.id, { type: "long_answer", text: "Submit your work", explanation: "", marks: 10, position: 1, required: true, options: [], correctAnswers: [], autoGrade: false, caseSensitive: false });
+  await assessments.publishAssessment(owner.id, course.id, assignment.id, "published");
+  const attempt = await assessments.startAttempt(student.id, course.id, assignment.id);
+  let deletions = 0;
+  const provider = {
+    createUploadGrant: async (request: { intentId: string }) => ({ intentId: request.intentId, uploadUrl: "/proxy", expiresAt: new Date(Date.now() + 60000).toISOString(), maxSizeBytes: 10_000_000 }),
+    upload: async (request: { publicId: string; resourceType: "raw" }) => ({ assetId: randomUUID(), publicId: request.publicId, resourceType: request.resourceType, deliveryType: "authenticated", format: "pdf", sizeBytes: 1024, version: 1, responseSignature: "verified" }),
+    getVerifiedAsset: async (_request: unknown, uploaded: unknown) => uploaded,
+    createDownloadGrant: async () => ({ url: "https://private-grant.invalid/once", expiresAt: new Date(Date.now() + 60_000).toISOString() }),
+    deleteAsset: async () => { deletions += 1; },
+  } as never;
+  const media = new PrismaMediaService(prisma, provider);
+  const grant = await media.createAssignmentUploadGrant(student.id, course.id, attempt.id, { fileName: "work.pdf", contentType: "application/pdf", sizeBytes: 1024 }, `req-${runId}`);
+  const intent = await prisma.mediaUploadIntent.findUniqueOrThrow({ where: { id: grant.intentId } });
+  assert.equal(intent.assessmentAttemptId, attempt.id);
+  assert.equal(intent.uploaderId, student.id);
+  const uploaded = await media.uploadAndVerifyAssignmentMedia(student.id, course.id, attempt.id, intent.id, Readable.from(Buffer.alloc(1024)), 1024, "application/pdf");
+  const persisted = await prisma.mediaAsset.findUniqueOrThrow({ where: { id: uploaded.asset.id } });
+  assert.equal(persisted.assessmentAttemptId, attempt.id);
+  assert.equal(persisted.uploaderId, student.id);
+  await assert.rejects(media.uploadAndVerifyAssignmentMedia(student.id, course.id, attempt.id, intent.id, Readable.from(Buffer.alloc(1024)), 1024, "application/pdf"), (error: unknown) => error instanceof PrismaMediaError);
+  const expiringGrant = await media.createAssignmentUploadGrant(student.id, course.id, attempt.id, { fileName: "expired.pdf", contentType: "application/pdf", sizeBytes: 1024 }, `req-${runId}`);
+  await prisma.mediaUploadIntent.update({ where: { id: expiringGrant.intentId }, data: { expiresAt: new Date(Date.now() - 1000) } });
+  await assert.rejects(media.uploadAndVerifyAssignmentMedia(student.id, course.id, attempt.id, expiringGrant.intentId, Readable.from(Buffer.alloc(1024)), 1024, "application/pdf"), (error: unknown) => error instanceof PrismaMediaError && error.code === "MEDIA_INTENT_EXPIRED_OR_USED");
+  await assert.rejects(media.createAssignmentAttachmentAccess(outsider.id, persisted.id), (error: unknown) => error instanceof PrismaMediaError && error.status === 404);
+  await createOrganization(outsider.id, ["ORGANIZATION_ADMIN", "INSTRUCTOR"]);
+  await assert.rejects(media.createAssignmentAttachmentAccess(outsider.id, persisted.id), (error: unknown) => error instanceof PrismaMediaError && error.status === 404);
+  assert.ok((await media.createAssignmentAttachmentAccess(student.id, persisted.id)).url);
+  assert.deepEqual(await media.removeAssignmentAttachment(student.id, persisted.id), { removed: true });
+  assert.equal(deletions, 1);
+  assert.equal((await prisma.mediaAsset.findUniqueOrThrow({ where: { id: persisted.id } })).state, "deleted");
+  const secondGrant = await media.createAssignmentUploadGrant(student.id, course.id, attempt.id, { fileName: "final.pdf", contentType: "application/pdf", sizeBytes: 1024 }, `req-${runId}`);
+  const secondAsset = await media.uploadAndVerifyAssignmentMedia(student.id, course.id, attempt.id, secondGrant.intentId, Readable.from(Buffer.alloc(1024)), 1024, "application/pdf");
+  const question = await prisma.assessmentQuestion.findFirstOrThrow({ where: { assessmentId: assignment.id } });
+  await assessments.saveAnswer(student.id, course.id, assignment.id, attempt.id, question.id, { answer: "Submitted work", markedForReview: false });
+  await assessments.submitAttempt(student.id, course.id, assignment.id, attempt.id);
+  await assert.rejects(media.removeAssignmentAttachment(student.id, secondAsset.asset.id), (error: unknown) => error instanceof PrismaMediaError && error.status === 404);
+  assert.equal(deletions, 1);
+});
+
 test("enrollment is tenant-bound and duplicate enrollment is idempotent", async () => {
   const owner = await createUser("Enrollment Owner");
   const student = await createUser("Enrollment Student");
@@ -159,6 +214,8 @@ test("enrollment is tenant-bound and duplicate enrollment is idempotent", async 
     courseService.enrollStudent(outsider.id, course.id, `req-${runId}`),
     (error: unknown) => error instanceof PrismaCourseError && error.code === "FORBIDDEN",
   );
+  assert.equal(await prisma.organizationMembership.count({ where: { tenantId: organization.id, userId: outsider.id } }), 0);
+  assert.equal(await prisma.enrollment.count({ where: { tenantId: organization.id, courseId: course.id, studentId: outsider.id } }), 0);
   const first = await courseService.enrollStudent(student.id, course.id, `req-${runId}`);
   const second = await courseService.enrollStudent(student.id, course.id, `req-${runId}`);
   assert.equal(first.enrollment.id, second.enrollment.id);

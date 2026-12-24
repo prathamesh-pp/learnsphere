@@ -6,8 +6,22 @@ import { message } from "../../App";
 export function CourseDiscoveryPage() {
   const [filters, setFilters] = useState({ q: "", category: "", subcategory: "", difficulty: "", language: "", instructor: "", minPrice: "", maxPrice: "", sort: "newest", page: 1 });
   useEffect(() => { setFilters((current) => current.page === 1 ? current : { ...current, page: 1 }); }, [filters.q, filters.category, filters.subcategory, filters.difficulty, filters.language, filters.instructor, filters.minPrice, filters.maxPrice, filters.sort]);
-  const { minPrice, maxPrice, ...queryFilters } = filters;
-  const { data, isLoading, isError } = useDiscoverCoursesQuery({ ...queryFilters, ...(minPrice ? { minPricePaise: Math.round(Number(minPrice) * 100) } : {}), ...(maxPrice ? { maxPricePaise: Math.round(Number(maxPrice) * 100) } : {}), limit: 12 });
+  const minPricePaise = filters.minPrice.trim() === "" ? undefined : Number.isFinite(Number(filters.minPrice)) ? Math.round(Number(filters.minPrice) * 100) : undefined;
+  const maxPricePaise = filters.maxPrice.trim() === "" ? undefined : Number.isFinite(Number(filters.maxPrice)) ? Math.round(Number(filters.maxPrice) * 100) : undefined;
+  const { data, isLoading, isError } = useDiscoverCoursesQuery({
+    ...(filters.q.trim() ? { q: filters.q.trim() } : {}),
+    ...(filters.category.trim() ? { category: filters.category.trim() } : {}),
+    ...(filters.subcategory.trim() ? { subcategory: filters.subcategory.trim() } : {}),
+    ...(filters.difficulty ? { difficulty: filters.difficulty } : {}),
+    ...(filters.language.trim() ? { language: filters.language.trim() } : {}),
+    ...(filters.instructor.trim() ? { instructor: filters.instructor.trim() } : {}),
+    ...(minPricePaise !== undefined ? { minPricePaise } : {}),
+    ...(maxPricePaise !== undefined ? { maxPricePaise } : {}),
+    sort: filters.sort,
+    page: filters.page,
+    limit: 12,
+  });
+  const hasActiveFilters = [filters.q, filters.category, filters.subcategory, filters.difficulty, filters.language, filters.instructor].some((value) => value.trim() !== "") || filters.minPrice.trim() !== "" || filters.maxPrice.trim() !== "";
   const clearFilters = () => setFilters({ q: "", category: "", subcategory: "", difficulty: "", language: "", instructor: "", minPrice: "", maxPrice: "", sort: "newest", page: 1 });
   return <main className="page-wrap">
     <section className="hero"><div><div className="eyebrow">LEARN SOMETHING THAT MOVES YOU FORWARD</div><h1>Knowledge for your next step.</h1><p>Explore published courses, compare topics and prices, and learn at your own pace.</p></div><div className="hero-art"><span>✦</span><span>Learn at your pace</span></div></section>
@@ -25,7 +39,7 @@ export function CourseDiscoveryPage() {
     <div className="section-heading"><div><div className="eyebrow">COURSE CATALOG</div><h2>Find your next course</h2></div><span className="muted">{data?.data.total ?? data?.data.items.length ?? 0} courses</span></div>
     {isLoading ? <div className="center-state"><span className="spinner" />Loading courses...</div> : isError ? <div className="notice error">Courses could not be loaded. Try refreshing the page.</div> : data?.data.items.length ? <div className="course-grid">{data.data.items.map((course) => <Link className="course-card" to={`/courses/${course.id}`} key={course.id}>
       <div className="course-art"><span>{course.category.slice(0, 1).toUpperCase()}</span><small>{course.difficulty}</small></div><div className="course-card-body"><div className="eyebrow">{course.category} · {course.language.toUpperCase()}</div><h3>{course.title}</h3><p>{course.shortDescription}</p><div className="card-meta"><span>{course.organizationName ?? "LearnSphere"}</span><span>{course.estimatedDurationMinutes} min</span></div><strong>{course.pricing?.mode === "PAID" ? `₹${((course.pricing.currentPricePaise ?? course.pricing.pricePaise) / 100).toFixed(2)}` : "Free"}</strong></div>
-    </Link>)}</div> : <div className="empty-state"><span className="empty-icon">✦</span><h3>No courses match these filters</h3><p>Try a different search or browse all available courses.</p><button className="button secondary" onClick={clearFilters}>Clear filters</button></div>}
+    </Link>)}</div> : <div className="empty-state"><span className="empty-icon">✦</span><h3>{hasActiveFilters ? "No courses match these filters" : "No courses published yet"}</h3><p>{hasActiveFilters ? "Try a different search or browse all available courses." : "Check back soon for courses from LearnSphere instructors."}</p>{hasActiveFilters && <button className="button secondary" onClick={clearFilters}>Clear filters</button>}</div>}
     {!!data?.data.pages && data.data.pages > 1 && <div className="button-row pagination"><button className="button secondary" disabled={filters.page <= 1} onClick={() => setFilters({ ...filters, page: filters.page - 1 })}>Previous</button><span>Page {filters.page} of {data.data.pages}</span><button className="button secondary" disabled={filters.page >= data.data.pages} onClick={() => setFilters({ ...filters, page: filters.page + 1 })}>Next</button></div>}
   </main>;
 }

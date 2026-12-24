@@ -41,6 +41,9 @@ vi.mock("../../services/api", async (importOriginal) => {
     useStartAssessmentAttemptMutation: () => [calls.start, { isLoading: false }],
     useSaveAssessmentAnswerMutation: () => [calls.saveAnswer, { isLoading: false }],
     useSubmitAssessmentAttemptMutation: () => [calls.submitAttempt, { isLoading: false }],
+    useCreateAssignmentUploadGrantMutation: () => [vi.fn(() => ({ unwrap: () => Promise.resolve({ data: { grant: { uploadUrl: "/upload", intentId: "intent" } } }) }))],
+    useAssignmentAttachmentAccessQuery: () => ({ data: undefined, isLoading: false, isError: false, refetch: vi.fn() }),
+    useRemoveAssignmentAttachmentMutation: () => [vi.fn(() => ({ unwrap: () => Promise.resolve({ data: { removed: true } }) }))],
   };
 });
 

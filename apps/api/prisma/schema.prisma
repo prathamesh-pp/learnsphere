@@ -158,6 +158,7 @@ enum MediaPurpose {
   video
   document
   resource
+  assignment
 }
 
 enum MediaResourceType {
@@ -374,6 +375,19 @@ enum InterviewStatus {
   COMPLETED
 }
 
+enum OnboardingRequestType {
+  INSTRUCTOR
+  RECRUITER
+  ORGANIZATION
+}
+
+enum OnboardingRequestStatus {
+  DRAFT
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 model User {
   id                      String                        @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
   emailNormalized         String                        @unique @db.VarChar(320)
@@ -437,6 +451,8 @@ model User {
   interviewAssignments    JobInterviewInterviewer[]
   uploadedMediaAssets     MediaAsset[]
   mediaUploadIntents      MediaUploadIntent[]
+  onboardingRequests      OnboardingRequest[]          @relation("OnboardingApplicant")
+  onboardingReviews       OnboardingRequest[]          @relation("OnboardingReviewer")
 
   @@map("users")
 }
@@ -547,6 +563,7 @@ model Organization {
   applicationEvents    JobApplicationEvent[]
   applicationNotes     JobApplicationNote[]
   interviews           JobInterview[]
+  onboardingRequests   OnboardingRequest[]
 
   @@index([status, kind])
   @@map("organizations")
@@ -612,6 +629,29 @@ model OrganizationInvitationRole {
 
   @@id([invitationId, role])
   @@map("organization_invitation_roles")
+}
+
+model OnboardingRequest {
+  id             String                   @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  userId         String                   @db.VarChar(24)
+  type           OnboardingRequestType
+  status         OnboardingRequestStatus  @default(DRAFT)
+  details        Json                     @default("{}") @db.JsonB
+  organizationId String?                  @db.VarChar(24)
+  reviewedBy     String?                  @db.VarChar(24)
+  reviewNote     String?                  @db.VarChar(500)
+  submittedAt    DateTime?                @db.Timestamptz(3)
+  reviewedAt     DateTime?                @db.Timestamptz(3)
+  createdAt      DateTime                 @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime                 @updatedAt @db.Timestamptz(3)
+  applicant      User                     @relation("OnboardingApplicant", fields: [userId], references: [id], onDelete: Restrict)
+  reviewer       User?                    @relation("OnboardingReviewer", fields: [reviewedBy], references: [id], onDelete: Restrict)
+  organization   Organization?            @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, type])
+  @@index([status, createdAt(sort: Asc)])
+  @@index([organizationId, status])
+  @@map("onboardingrequests")
 }
 
 model AuditEvent {
@@ -808,6 +848,7 @@ model MediaAsset {
   tenantId            String            @db.VarChar(24)
   courseId            String            @db.VarChar(24)
   lessonId            String?           @db.VarChar(24)
+  assessmentAttemptId String?           @db.VarChar(24)
   uploaderId          String            @db.VarChar(24)
   intentId            String            @unique @db.VarChar(24)
   purpose             MediaPurpose
@@ -829,10 +870,12 @@ model MediaAsset {
   tenant              Organization      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   course              Course            @relation(fields: [courseId], references: [id], onDelete: Restrict)
   lesson              Lesson?           @relation(fields: [lessonId], references: [id], onDelete: SetNull)
+  assessmentAttempt   AssessmentAttempt? @relation(fields: [assessmentAttemptId], references: [id], onDelete: Cascade)
   uploader            User              @relation(fields: [uploaderId], references: [id], onDelete: Restrict)
   intent              MediaUploadIntent @relation(fields: [intentId], references: [id], onDelete: Restrict)
 
   @@index([tenantId, courseId, lessonId, state])
+  @@index([tenantId, courseId, assessmentAttemptId, state])
   @@map("mediaassets")
 }
 
@@ -841,6 +884,7 @@ model MediaUploadIntent {
   tenantId          String            @db.VarChar(24)
   courseId          String            @db.VarChar(24)
   lessonId          String?           @db.VarChar(24)
+  assessmentAttemptId String?          @db.VarChar(24)
   uploaderId        String            @db.VarChar(24)
   purpose           MediaPurpose
   resourceType      MediaResourceType
@@ -860,11 +904,13 @@ model MediaUploadIntent {
   tenant            Organization      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   course            Course            @relation(fields: [courseId], references: [id], onDelete: Restrict)
   lesson            Lesson?           @relation(fields: [lessonId], references: [id], onDelete: SetNull)
+  assessmentAttempt AssessmentAttempt? @relation(fields: [assessmentAttemptId], references: [id], onDelete: Cascade)
   uploader          User              @relation(fields: [uploaderId], references: [id], onDelete: Restrict)
   asset             MediaAsset?
 
   @@index([uploaderId, state, expiresAt])
   @@index([expiresAt])
+  @@index([assessmentAttemptId, uploaderId, state, expiresAt])
   @@map("mediauploadintents")
 }
 
@@ -978,6 +1024,8 @@ model AssessmentAttempt {
   grader        User?                       @relation("AttemptGrader", fields: [gradedBy], references: [id], onDelete: SetNull)
   questionOrder AssessmentAttemptQuestion[]
   answers       AssessmentAnswer[]
+  mediaAssets   MediaAsset[]
+  uploadIntents MediaUploadIntent[]
 
   @@unique([assessmentId, studentId, attemptNumber])
   @@unique([activeKey])

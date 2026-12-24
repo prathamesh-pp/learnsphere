@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { loginSchema, recoveryInitiationSchema, recoveryResetSchema, registrationSchema, totpVerifySchema } from "../validators/auth.validators.js";
+import { acceptInviteWithPasswordSchema, adminCreateOrganizationSchema, adminInviteSchema, adminUserStatusSchema, loginSchema, onboardingDecisionSchema, onboardingSubmitSchema, recoveryInitiationSchema, recoveryResetSchema, registrationSchema, totpDisableSchema, totpVerifySchema, updateProfileSchema } from "../validators/auth.validators.js";
 import { createOrganizationSchema, invitationSchema, acceptInvitationSchema, memberRolesSchema, memberQuerySchema, updateOrganizationSchema } from "../validators/organization.validators.js";
 import { createCourseSchema, updateCourseSchema, createLessonSchema, lessonSchema, sectionSchema, updateSectionSchema, sectionOrderSchema, lessonMoveSchema, lessonOrderSchema, videoProgressSchema, discoveryQuerySchema, cursorQuerySchema, marketplaceQuerySchema } from "../validators/course.validators.js";
 import { uploadGrantSchema } from "../validators/media.validators.js";
@@ -33,18 +33,39 @@ const add = (method: string, path: string, summary: string, tag: string, options
 
 // Authentication routes are mounted below /api/v1/auth.
 add("post", "/auth/register", "Register an account", "Authentication", { auth: false, body: "Registration", success: 202, rateLimit: "3 requests per 60 minutes per source IP, in this process." });
-add("post", "/auth/login", "Create a session", "Authentication", { auth: false, body: "Login", success: 200, rateLimit: "10 requests per 15 minutes per source IP, in this process.", description: "Sets an HttpOnly, SameSite=Lax session cookie. Production cookies are Secure and use the __Host- prefix. MFA code and recovery code are mutually exclusive." });
+add("post", "/auth/login", "Create a session", "Authentication", { auth: false, body: "Login", success: 200, rateLimit: "10 requests per 15 minutes per source IP, in this process.", description: "Email and password are sufficient when MFA is disabled. Enabled MFA accounts receive an MFA_REQUIRED challenge. Platform administrators must enable MFA before sign-in; organization administrators can sign in to configure MFA, while privileged organization actions remain MFA-gated. MFA code and recovery code are mutually exclusive." });
 add("post", "/auth/recovery", "Request account recovery", "Authentication", { auth: false, body: "RecoveryRequest", success: 202, rateLimit: "3 requests per 60 minutes per source IP, in this process.", description: "Always returns a generic 202 response to prevent account enumeration; sends a reset link via Resend when configured." });
 add("post", "/auth/recovery/confirm", "Reset password using a recovery token", "Authentication", { auth: false, body: "RecoveryConfirm", success: 200, rateLimit: "3 requests per 60 minutes per source IP, in this process." });
 add("get", "/auth/csrf", "Get the current CSRF token", "Authentication", { success: 200 });
 add("get", "/auth/me", "Get the current user", "Authentication", { success: 200 });
+add("patch", "/auth/me", "Update current user display name", "Authentication", { body: "UpdateProfile", success: 200 });
 add("post", "/auth/logout", "Revoke the current session", "Authentication", { success: 204 });
 add("post", "/auth/session/rotate", "Rotate the current session", "Authentication", { success: 204 });
 add("get", "/auth/mfa/totp", "Get TOTP status", "Authentication", { success: 200 });
 add("post", "/auth/mfa/totp/setup", "Begin TOTP setup", "Authentication", { success: 200, rateLimit: "5 requests per 15 minutes per client.", mfa: "Recent MFA reauthentication may be required." });
 add("post", "/auth/mfa/totp/confirm", "Confirm TOTP setup", "Authentication", { body: "TotpVerify", success: 200, rateLimit: "5 requests per 15 minutes per client." });
+add("post", "/auth/mfa/totp/disable", "Disable optional TOTP", "Authentication", { body: "TotpDisable", success: 200, rateLimit: "5 requests per 15 minutes per client.", description: "Requires the current password and one valid TOTP or unused recovery code. Revokes all active sessions. Privileged accounts cannot disable MFA." });
+add("get", "/auth/invitations/preview", "Preview an organization invitation", "Authentication", { auth: false, success: 200, rateLimit: "15 requests per 15 minutes per source IP, in this process." });
+add("post", "/auth/invitations/accept", "Accept an invitation and set password", "Authentication", { auth: false, body: "AcceptInviteWithPassword", success: 200, rateLimit: "15 requests per 15 minutes per source IP, in this process." });
+
+// Platform Admin user, organization, invitation, and audit management routes.
+add("get", "/admin/overview", "Get platform admin overview metrics", "Organizations", { permission: "users.manage" });
+add("get", "/admin/users", "List platform users", "Organizations", { permission: "users.manage" });
+add("patch", "/admin/users/{userId}/status", "Suspend or reactivate a user", "Organizations", { permission: "users.manage", mfa: "Requires recent privileged MFA.", body: "AdminUserStatus" });
+add("get", "/admin/organizations", "List organizations", "Organizations", { permission: "users.manage" });
+add("post", "/admin/organizations", "Create organization and optionally invite initial admin", "Organizations", { permission: "users.manage", mfa: "Requires recent privileged MFA.", body: "AdminCreateOrganization", success: 201 });
+add("get", "/admin/invitations", "List organization invitations", "Organizations", { permission: "users.manage" });
+add("post", "/admin/invitations", "Create an organization invitation", "Organizations", { permission: "users.manage", mfa: "Requires recent privileged MFA.", body: "AdminInvite", success: 201 });
+add("delete", "/admin/invitations/{invitationId}", "Revoke a pending invitation", "Organizations", { permission: "users.manage", mfa: "Requires recent privileged MFA." });
+add("get", "/admin/audit-logs", "List recent audit events", "Organizations", { permission: "users.manage" });
+add("get", "/admin/courses", "List platform courses", "Organizations", { permission: "users.manage" });
+add("get", "/admin/commerce", "Get platform commerce summary", "Organizations", { permission: "users.manage" });
 
 // Organization and membership routes are session-authenticated. Tenant permission checks are server-side.
+add("get", "/onboarding/requests", "List my onboarding requests", "Organizations");
+add("post", "/onboarding/requests", "Submit an onboarding request", "Organizations", { body: "OnboardingSubmit", success: 201 });
+add("get", "/admin/onboarding/requests", "List pending onboarding requests", "Organizations", { permission: "onboarding.review" });
+add("patch", "/admin/onboarding/requests/{requestId}", "Review an onboarding request", "Organizations", { permission: "onboarding.review", mfa: "Requires recent privileged MFA.", body: "OnboardingDecision" });
 add("get", "/users/me/organizations", "List my organizations", "Organizations");
 add("post", "/organizations", "Create an organization", "Organizations", { body: "CreateOrganization", success: 201, mfa: "Requires recent privileged MFA." });
 add("post", "/organization-invitations/accept", "Accept an organization invitation", "Organizations", { body: "AcceptInvitation", success: 201, description: "Requires an authenticated account whose normalized email matches the invitation." });
@@ -79,6 +100,12 @@ add("get", "/courses", "Discover published marketplace courses", "Marketplace", 
 add("get", "/courses/{courseId}", "Get a public published course", "Marketplace", { auth: false, description: "Returns a safe course summary and published curriculum outline. Lesson content remains protected; an authenticated learner's enrollment status is included when present." });
 add("post", "/courses/{courseId}/enrollments", "Enroll in a free course", "Learning", { success: 201, description: "Only free courses can use this endpoint. Paid course enrollment is fulfilled after verified provider payment." });
 add("get", "/users/me/enrollments", "List my enrollments", "Learning");
+add("get", "/users/me/student-overview", "Get student dashboard overview, recent lessons, upcoming assessments, and grades", "Learning");
+add("get", "/users/me/assignments", "List assignments from my enrolled courses", "Learning");
+add("post", "/courses/{courseId}/assignment-attempts/{attemptId}/attachment-grants", "Create an assignment attachment upload grant", "Media");
+add("put", "/courses/{courseId}/assignment-attempts/{attemptId}/upload-intents/{intentId}/content", "Upload an assignment attachment", "Media");
+add("get", "/assignment-attachments/{assetId}/access", "Get authorized assignment attachment access", "Media");
+add("delete", "/assignment-attachments/{assetId}", "Remove an unsubmitted assignment attachment", "Media");
 add("get", "/users/me/enrollments/{enrollmentId}", "Get an enrollment", "Learning");
 add("get", "/courses/{courseId}/lessons/{lessonId}", "Access an enrolled lesson", "Learning");
 add("get", "/courses/{courseId}/lessons/{lessonId}/media-assets/{assetId}/access", "Get protected media access", "Media", { description: "Returns a short-lived provider grant only after enrollment and asset authorization. The response is private and non-cacheable. Private delivery is fail-closed until Cloudinary account verification." });
@@ -176,10 +203,18 @@ add("get", "/health/ready", "Readiness check", "Health", { auth: false, success:
 
 const zodSchemas: Record<string, z.ZodType> = {
   Registration: registrationSchema,
+  UpdateProfile: updateProfileSchema,
   Login: loginSchema,
   RecoveryRequest: recoveryInitiationSchema,
   RecoveryConfirm: recoveryResetSchema,
   TotpVerify: totpVerifySchema,
+  TotpDisable: totpDisableSchema,
+  AcceptInviteWithPassword: acceptInviteWithPasswordSchema,
+  AdminCreateOrganization: adminCreateOrganizationSchema,
+  AdminInvite: adminInviteSchema,
+  AdminUserStatus: adminUserStatusSchema,
+  OnboardingSubmit: onboardingSubmitSchema,
+  OnboardingDecision: onboardingDecisionSchema,
   CreateOrganization: createOrganizationSchema,
   CreateInvitation: invitationSchema,
   AcceptInvitation: acceptInvitationSchema,
@@ -242,6 +277,7 @@ const requestExamples: Record<string, unknown> = {
   RecoveryRequest: { email: "learner@example.test" },
   RecoveryConfirm: { token: "example-only-reset-token-12345", password: "example-only-password-123" },
   TotpVerify: { code: "123456" },
+  TotpDisable: { password: "example-only-password-123", totpCode: "123456" },
   CreateOrganization: { name: "Sample Academy", slug: "sample-academy", kind: "institution" },
   CreateCourse: { title: "Introduction to Data", slug: "introduction-to-data", shortDescription: "A sample course", description: "Example request only.", category: "Technology", difficulty: "beginner" },
   VideoProgress: { positionSeconds: 84 },
@@ -249,7 +285,7 @@ const requestExamples: Record<string, unknown> = {
 
 const responseExamples: Record<string, unknown> = {
   "/auth/register": { data: { message: "If the address is eligible, registration has been accepted." } },
-  "/auth/mfa/totp": { data: { enabled: false } },
+  "/auth/mfa/totp": { data: { enabled: false, required: false } },
   "/users/me/organizations": { data: { organizations: [] } },
   "/organizations/{organizationId}/members": { data: { items: [], nextCursor: null, hasMore: false } },
   "/instructor/courses": { data: { items: [], nextCursor: null, hasMore: false } },

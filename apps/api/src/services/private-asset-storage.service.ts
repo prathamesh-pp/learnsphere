@@ -3,7 +3,7 @@ import { Transform } from "node:stream";
 import cloudinary from "cloudinary";
 import type { AppConfig } from "../config/env.js";
 
-export type PrivateAssetPurpose = "video" | "document" | "resource";
+export type PrivateAssetPurpose = "video" | "document" | "resource" | "assignment";
 export type CloudinaryResourceType = "video" | "raw";
 export interface PrivateUploadRequest {
   tenantId: string; courseId: string; lessonId: string; actorId: string; intentId: string;

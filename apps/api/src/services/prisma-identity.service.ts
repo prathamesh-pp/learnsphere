@@ -9,7 +9,17 @@ import { hashPassword, verifyPassword } from "./password.service.js";
 const DUMMY_HASH = hashPassword(randomBytes(32).toString("hex"));
 const PASSWORD_RESET_TTL_MINUTES = 30;
 const IDENTITY_ERROR = "Invalid email, password, or verification code.";
+const LOCAL_WALKTHROUGH_ADMIN = Object.freeze({
+  userId: "c38e43b4275410c6d7494ab9",
+  email: "walkthrough.organization-admin.58d36115c2@example.test",
+  organizationId: "c90a5cb4c717e0ceff35bfd1",
+  organizationName: "LearnSphere Local Walkthrough 58d36115c2",
+});
 export class PrismaInvalidCredentialsError extends Error { constructor() { super(IDENTITY_ERROR); this.name = "PrismaInvalidCredentialsError"; } }
+export class PrismaMfaRequiredError extends Error { constructor() { super("Multi-factor authentication is enabled. Enter an authenticator or recovery code."); this.name = "PrismaMfaRequiredError"; } }
+export class PrismaMfaSetupRequiredError extends Error { constructor() { super("Multi-factor authentication must be enabled for this privileged account."); this.name = "PrismaMfaSetupRequiredError"; } }
+export class PrismaMfaPolicyError extends Error { constructor() { super("Multi-factor authentication cannot be disabled while this account has privileged access."); this.name = "PrismaMfaPolicyError"; } }
+export class PrismaDevelopmentRecoveryError extends Error { constructor(readonly code: "DEVELOPMENT_ONLY" | "DATABASE_TARGET_REJECTED" | "RECOVERY_TARGET_INVALID" | "RECOVERY_SCOPE_UNSAFE") { super(code); this.name = "PrismaDevelopmentRecoveryError"; } }
 export class PrismaInvalidRecoveryTokenError extends Error { constructor() { super("The recovery link is invalid or has expired."); this.name = "PrismaInvalidRecoveryTokenError"; } }
 export class PrismaIdentityUnavailableError extends Error { constructor() { super("Identity service unavailable."); this.name = "PrismaIdentityUnavailableError"; } }
 
@@ -38,11 +48,15 @@ export class PrismaIdentityService {
     const passwordHash = user?.credential?.passwordHash ?? await DUMMY_HASH;
     const validPassword = await verifyPassword(passwordHash, input.password);
     if (!user || user.status !== "active" || !user.credential || !validPassword) throw new PrismaInvalidCredentialsError();
-    const now = new Date();
-    const adminGrant = await this.prisma.platformGrant.findFirst({ where: { userId: user.id, roleKey: "PLATFORM_ADMIN", revokedAt: null, startsAt: { lte: now }, expiresAt: { gt: now } }, select: { id: true } }).catch(() => { throw new PrismaIdentityUnavailableError(); });
     const credential = user.credential;
-    if (adminGrant && !credential.mfaEnabled) throw new PrismaInvalidCredentialsError();
+    if (!credential.mfaEnabled) {
+      const now = new Date();
+      const platformGrant = await this.prisma.platformGrant.findFirst({ where: { userId: user.id, roleKey: "PLATFORM_ADMIN", revokedAt: null, startsAt: { lte: now }, expiresAt: { gt: now } }, select: { id: true } }).catch(() => { throw new PrismaIdentityUnavailableError(); });
+      if (platformGrant) throw new PrismaMfaSetupRequiredError();
+    }
+    if (credential.mfaEnabled && !input.totpCode && !input.recoveryCode) throw new PrismaMfaRequiredError();
 
+    const now = new Date();
     let mfaVerifiedAt: Date | undefined;
     let acceptedStep: number | undefined;
     let acceptedRecoveryHash: string | undefined;
@@ -74,6 +88,15 @@ export class PrismaIdentityService {
       this.prisma.platformGrant.findFirst({ where: { userId, roleKey: "PLATFORM_ADMIN", revokedAt: null, startsAt: { lte: now }, expiresAt: { gt: now } }, select: { permissions: true } }),
     ]).catch(() => { throw new PrismaIdentityUnavailableError(); });
     return user ? { id: user.id, email: user.emailNormalized, displayName: user.displayName, emailVerifiedAt: user.emailVerifiedAt, createdAt: user.createdAt, platformPermissions: grant?.permissions ?? [] } : undefined;
+  }
+
+  async updateDisplayName(userId: string, displayName: string) {
+    const updated = await this.prisma.user.updateMany({
+      where: { id: userId, status: "active" },
+      data: { displayName: displayName.trim() },
+    });
+    if (updated.count !== 1) return undefined;
+    return this.currentUser(userId);
   }
 
   async hasPlatformPermission(userId: string, permission?: string): Promise<boolean> {
@@ -250,6 +273,102 @@ export class PrismaIdentityService {
   async mfaEnabled(userId: string): Promise<boolean> {
     const credential = await this.prisma.userCredential.findUnique({ where: { userId }, select: { mfaEnabled: true } }).catch(() => { throw new PrismaIdentityUnavailableError(); });
     return credential?.mfaEnabled ?? false;
+  }
+
+  async mfaRequired(userId: string): Promise<boolean> {
+    const now = new Date();
+    const [grant, membership] = await Promise.all([
+      this.prisma.platformGrant.findFirst({ where: { userId, roleKey: "PLATFORM_ADMIN", revokedAt: null, startsAt: { lte: now }, expiresAt: { gt: now } }, select: { id: true } }),
+      this.prisma.organizationMembership.findFirst({
+        where: { userId, status: "active", organization: { status: "active" }, roleBindings: { some: { role: { in: ["COMPANY_ADMIN", "ORGANIZATION_ADMIN"] } } } },
+        select: { id: true },
+      }),
+    ]).catch(() => { throw new PrismaIdentityUnavailableError(); });
+    return Boolean(grant || membership);
+  }
+
+  async recoverLocalOrganizationAdminAccess(input: { newPassword: string; requestId: string }): Promise<{ userId: string; organizationId: string; roles: string[]; sessionsRevoked: number; mfaReset: boolean }> {
+    if (this.config.nodeEnv !== "development") throw new PrismaDevelopmentRecoveryError("DEVELOPMENT_ONLY");
+    if (input.newPassword.length < 12 || input.newPassword.length > 128) throw new PrismaDevelopmentRecoveryError("RECOVERY_TARGET_INVALID");
+    let configured: URL;
+    try { configured = new URL(this.config.databaseUrl); } catch { throw new PrismaDevelopmentRecoveryError("DATABASE_TARGET_REJECTED"); }
+    const schemaValues = configured.searchParams.getAll("schema");
+    const hasUnsupportedQuery = [...configured.searchParams].some(([key, value]) => key !== "schema" || value !== "public");
+    if (configured.protocol !== "postgresql:" || configured.hostname !== "127.0.0.1" || configured.port !== "5433" || configured.pathname !== "/learnsphere_identity_test" || decodeURIComponent(configured.username) !== "learnsphere_test" || hasUnsupportedQuery || schemaValues.length > 1) {
+      throw new PrismaDevelopmentRecoveryError("DATABASE_TARGET_REJECTED");
+    }
+    const identity = await this.prisma.$queryRaw<Array<{ database: string; role: string; host: string; port: number; serverVersion: string; isSuperuser: boolean; canCreateDb: boolean; canCreateRole: boolean; canReplicate: boolean; canBypassRls: boolean }>>`SELECT current_database() AS database, current_user AS role, host(inet_server_addr()) AS host, inet_server_port() AS port, current_setting('server_version') AS "serverVersion", role.rolsuper AS "isSuperuser", role.rolcreatedb AS "canCreateDb", role.rolcreaterole AS "canCreateRole", role.rolreplication AS "canReplicate", role.rolbypassrls AS "canBypassRls" FROM pg_roles role WHERE role.rolname = current_user`;
+    if (identity[0]?.database !== "learnsphere_identity_test" || identity[0]?.role !== "learnsphere_test" || identity[0]?.host !== "127.0.0.1" || String(identity[0]?.port) !== "5433" || !identity[0]?.serverVersion.startsWith("18.6") || identity[0]?.isSuperuser || identity[0]?.canCreateDb || identity[0]?.canCreateRole || identity[0]?.canReplicate || identity[0]?.canBypassRls) {
+      throw new PrismaDevelopmentRecoveryError("DATABASE_TARGET_REJECTED");
+    }
+    const passwordHash = await hashPassword(input.newPassword);
+    return this.prisma.$transaction(async (tx) => {
+      const organization = await tx.organization.findFirst({ where: { id: LOCAL_WALKTHROUGH_ADMIN.organizationId, name: LOCAL_WALKTHROUGH_ADMIN.organizationName, status: "active" }, select: { id: true, name: true } });
+      const user = await tx.user.findFirst({ where: { id: LOCAL_WALKTHROUGH_ADMIN.userId, emailNormalized: LOCAL_WALKTHROUGH_ADMIN.email }, include: { credential: true } });
+      if (!organization || !user || user.status !== "active" || !user.credential) throw new PrismaDevelopmentRecoveryError("RECOVERY_TARGET_INVALID");
+      const [memberships, platformGrant] = await Promise.all([
+        tx.organizationMembership.findMany({ where: { userId: user.id, status: "active", organization: { status: "active" } }, include: { organization: { select: { id: true, name: true } }, roleBindings: { select: { role: true } } } }),
+        tx.platformGrant.findFirst({ where: { userId: user.id, roleKey: "PLATFORM_ADMIN", revokedAt: null, startsAt: { lte: new Date() }, expiresAt: { gt: new Date() } }, select: { id: true } }),
+      ]);
+      const target = memberships.find((membership) => membership.organization.id === organization.id && membership.organization.name === LOCAL_WALKTHROUGH_ADMIN.organizationName);
+      const adminMemberships = memberships.filter((membership) => membership.roleBindings.some(({ role }) => role === "ORGANIZATION_ADMIN" || role === "COMPANY_ADMIN"));
+      const roles = target?.roleBindings.map(({ role }) => role) ?? [];
+      if (!target || !roles.some((role) => role === "ORGANIZATION_ADMIN" || role === "COMPANY_ADMIN")) throw new PrismaDevelopmentRecoveryError("RECOVERY_TARGET_INVALID");
+      if (platformGrant || adminMemberships.length !== 1 || adminMemberships[0]?.id !== target.id) throw new PrismaDevelopmentRecoveryError("RECOVERY_SCOPE_UNSAFE");
+
+      const changed = await tx.userCredential.updateMany({
+        where: { id: user.credential.id, userId: user.id, passwordHash: user.credential.passwordHash, mfaEnabled: user.credential.mfaEnabled, totpSecretEncrypted: user.credential.totpSecretEncrypted, pendingTotpSecretEncrypted: user.credential.pendingTotpSecretEncrypted, pendingTotpSessionId: user.credential.pendingTotpSessionId, pendingTotpExpiresAt: user.credential.pendingTotpExpiresAt, recoveryCodeHashes: { equals: user.credential.recoveryCodeHashes }, lastTotpStep: user.credential.lastTotpStep },
+        data: { passwordHash, passwordChangedAt: new Date(), mfaEnabled: false, totpSecretEncrypted: null, pendingTotpSecretEncrypted: null, pendingTotpSessionId: null, pendingTotpExpiresAt: null, recoveryCodeHashes: [], lastTotpStep: null },
+      });
+      if (changed.count !== 1) throw new PrismaDevelopmentRecoveryError("RECOVERY_TARGET_INVALID");
+      const sessions = await tx.authSession.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } });
+      await tx.auditEvent.create({ data: { tenantId: organization.id, actorId: null, action: "organization.admin.local_access_recovered", resourceType: "user", resourceId: user.id, requestId: input.requestId, metadata: { method: "development-only local recovery", mfaReset: true, sessionsRevoked: sessions.count } } });
+      return { userId: user.id, organizationId: organization.id, roles, sessionsRevoked: sessions.count, mfaReset: true };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
+  async disableTotp(userId: string, input: { password: string; totpCode?: string; recoveryCode?: string }): Promise<void> {
+    if (Boolean(input.totpCode) === Boolean(input.recoveryCode)) throw new PrismaInvalidCredentialsError();
+    const user = await this.prisma.user.findFirst({ where: { id: userId, status: "active" }, include: { credential: true } }).catch(() => { throw new PrismaIdentityUnavailableError(); });
+    if (!user?.credential || !(await verifyPassword(user.credential.passwordHash, input.password))) throw new PrismaInvalidCredentialsError();
+    const credential = user.credential;
+    if (!credential.mfaEnabled || !credential.totpSecretEncrypted) throw new PrismaInvalidCredentialsError();
+
+    const acceptedStep = input.totpCode
+      ? validTotpStep(decryptTotpSecret(credential.totpSecretEncrypted, this.config.mfaEncryptionKey), input.totpCode)
+      : undefined;
+    const acceptedRecoveryHash = input.recoveryCode ? sha256(input.recoveryCode.toUpperCase()) : undefined;
+    if ((input.totpCode && acceptedStep === undefined) || (input.recoveryCode && !credential.recoveryCodeHashes.includes(acceptedRecoveryHash!))) {
+      throw new PrismaInvalidCredentialsError();
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      const now = new Date();
+      const [grant, privilegedMembership] = await Promise.all([
+        tx.platformGrant.findFirst({ where: { userId, roleKey: "PLATFORM_ADMIN", revokedAt: null, startsAt: { lte: now }, expiresAt: { gt: now } }, select: { id: true } }),
+        tx.organizationMembership.findFirst({
+          where: { userId, status: "active", organization: { status: "active" }, roleBindings: { some: { role: { in: ["COMPANY_ADMIN", "ORGANIZATION_ADMIN"] } } } },
+          select: { id: true },
+        }),
+      ]);
+      if (grant || privilegedMembership) throw new PrismaMfaPolicyError();
+      const consumed = await tx.userCredential.updateMany({
+        where: {
+          userId,
+          mfaEnabled: true,
+          totpSecretEncrypted: credential.totpSecretEncrypted,
+          ...(acceptedStep !== undefined
+            ? { OR: [{ lastTotpStep: null }, { lastTotpStep: { lt: BigInt(acceptedStep) } }] }
+            : { recoveryCodeHashes: { has: acceptedRecoveryHash! } }),
+        },
+        data: { mfaEnabled: false, totpSecretEncrypted: null, recoveryCodeHashes: [], lastTotpStep: null, pendingTotpSecretEncrypted: null, pendingTotpSessionId: null, pendingTotpExpiresAt: null },
+      });
+      if (consumed.count !== 1) throw new PrismaInvalidCredentialsError();
+      await tx.authSession.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }).catch((error: unknown) => {
+      if (error instanceof PrismaInvalidCredentialsError || error instanceof PrismaMfaPolicyError) throw error;
+      throw new PrismaIdentityUnavailableError();
+    });
   }
 }
 

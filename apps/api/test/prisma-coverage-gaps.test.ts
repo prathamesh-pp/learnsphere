@@ -3,9 +3,11 @@ import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
 import { PrismaCommunityError, PrismaCommunityService } from "../src/services/prisma-community.service.js";
 import { PrismaCourseError, PrismaCourseService } from "../src/services/prisma-course.service.js";
-import { PrismaIdentityService } from "../src/services/prisma-identity.service.js";
+import { PrismaIdentityService, PrismaInvalidCredentialsError, PrismaMfaRequiredError, PrismaMfaSetupRequiredError } from "../src/services/prisma-identity.service.js";
 import { PrismaAssessmentError, PrismaAssessmentService } from "../src/services/prisma-assessment.service.js";
 import { sha256 } from "../src/security/auth-crypto.js";
+import { createTotp, encryptTotpSecret, generateTotpSecret } from "../src/security/mfa-crypto.js";
+import { hashPassword } from "../src/services/password.service.js";
 
 function courseTx() {
   const sections = [
@@ -148,4 +150,51 @@ test("Prisma assessment access conceals an enrollment when active organization r
     (error: unknown) => error instanceof PrismaAssessmentError && error.status === 404 && error.code === "NOT_FOUND",
   );
   assert.equal(assessmentRead, false);
+});
+
+test("Prisma identity uses password-only login by default and preserves MFA and privileged-account gates", async () => {
+  const password = "correct-horse-battery-staple";
+  const credential: { passwordHash: string; mfaEnabled: boolean; totpSecretEncrypted: string | null; recoveryCodeHashes: string[]; lastTotpStep: bigint | null } = { passwordHash: await hashPassword(password), mfaEnabled: false, totpSecretEncrypted: null, recoveryCodeHashes: [], lastTotpStep: null };
+  const user = { id: "user-auth", emailNormalized: "learner@example.test", displayName: "Learner", status: "active", credential };
+  let platformGrant = false;
+  const tx = {
+    authSession: { create: async () => ({ id: "session-auth" }) },
+    userCredential: {
+      updateMany: async () => ({ count: 1 }),
+      update: async ({ data }: { data: { recoveryCodeHashes: string[] } }) => { credential.recoveryCodeHashes = data.recoveryCodeHashes; },
+    },
+    $queryRaw: async () => [{ recoveryCodeHashes: [...credential.recoveryCodeHashes] }],
+  };
+  const prisma = {
+    user: { findUnique: async () => user },
+    platformGrant: { findFirst: async () => platformGrant ? { id: "grant-auth" } : null },
+    organizationMembership: { findFirst: async () => null },
+    $transaction: async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx),
+  } as unknown as PrismaClient;
+  const service = new PrismaIdentityService(prisma, {
+    sessionIdleTimeoutSeconds: 1800,
+    sessionAbsoluteTimeoutSeconds: 7200,
+    mfaEncryptionKey: Buffer.alloc(32, 9),
+  } as never);
+
+  const passwordLogin = await service.login({ email: user.emailNormalized, password });
+  assert.equal(passwordLogin.user.id, user.id);
+
+  const secret = generateTotpSecret();
+  credential.mfaEnabled = true;
+  credential.totpSecretEncrypted = encryptTotpSecret(secret, Buffer.alloc(32, 9));
+  await assert.rejects(service.login({ email: user.emailNormalized, password }), PrismaMfaRequiredError);
+  await assert.rejects(service.login({ email: user.emailNormalized, password, totpCode: "invalid" }), PrismaInvalidCredentialsError);
+  const mfaLogin = await service.login({ email: user.emailNormalized, password, totpCode: createTotp(secret) });
+  assert.equal(mfaLogin.user.id, user.id);
+  const recoveryCode = "SAFE-RECOVERY-ONE";
+  credential.recoveryCodeHashes = [sha256(recoveryCode)];
+  const recoveryLogin = await service.login({ email: user.emailNormalized, password, recoveryCode });
+  assert.equal(recoveryLogin.user.id, user.id);
+  assert.deepEqual(credential.recoveryCodeHashes, []);
+  await assert.rejects(service.login({ email: user.emailNormalized, password, recoveryCode }), PrismaInvalidCredentialsError);
+
+  credential.mfaEnabled = false;
+  platformGrant = true;
+  await assert.rejects(service.login({ email: user.emailNormalized, password }), PrismaMfaSetupRequiredError);
 });

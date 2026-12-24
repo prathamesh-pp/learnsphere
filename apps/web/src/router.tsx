@@ -10,9 +10,16 @@ import { CertificateCollectionPage, PublicCertificateVerificationPage } from "./
 import { CartPage, PurchasesPage } from "./features/courses/marketplace-commerce";
 import { CommunityPage } from "./features/community/community";
 import { CareerProfilePage, JobAlertsPage, JobBoardPage, JobDetailPage, JobModerationPage, MyApplicationsPage, RecruiterApplicationsPage, RecruiterInterviewsPage, RecruiterPage, SavedJobsPage } from "./features/jobs/jobs";
-import { AboutPage, CareerEntryPage, LandingPage, ProfileEntryPage } from "./pages/public";
-import { DashboardPage } from "./pages/dashboard";
+import { AboutPage, CareerEntryPage, LandingPage } from "./pages/public";
+import { StudentGradesPage } from "./pages/student-grades";
+import { StudentAssignmentsPage } from "./pages/student-assignments";
+import { StudentProfilePage } from "./pages/student-profile";
+import { WorkspaceLandingPage } from "./pages/dashboard";
+import { OnboardingPage, PlatformOnboardingPage } from "./pages/onboarding";
 import { ForgotPasswordPage, LoginPage, RegisterPage, ResetPasswordPage } from "./pages/auth";
+import { AcceptInvitePage } from "./pages/accept-invite";
+import { AdminUsersPage } from "./pages/admin-users";
+import { OrganizationAdminPage } from "./pages/organization-admin";
 import { SecuritySettingsPage } from "./pages/security";
 
 function RequireAuth() {
@@ -46,12 +53,12 @@ function RequireRole({ allowedRoles, requiredPlatformPermission }: { allowedRole
 
 export const router = createBrowserRouter([
   { path: "/verify/:code", element: <PublicCertificateVerificationPage/> },
-  { path: "/login", element: <LoginPage/> }, { path: "/register", element: <RegisterPage/> }, { path: "/forgot-password", element: <ForgotPasswordPage/> }, { path: "/reset-password", element: <ResetPasswordPage/> },
+  { path: "/login", element: <LoginPage/> }, { path: "/register", element: <RegisterPage/> }, { path: "/accept-invite", element: <AcceptInvitePage/> }, { path: "/forgot-password", element: <ForgotPasswordPage/> }, { path: "/reset-password", element: <ResetPasswordPage/> },
   { element: <App/>, children: [
     { index: true, element: <LandingPage/> }, { path: "courses", element: <CourseDiscoveryPage/> }, { path: "courses/:courseId", element: <CourseDetailPage/> },
-    { path: "career", element: <CareerEntryPage/> }, { path: "about", element: <AboutPage/> }, { path: "profile", element: <ProfileEntryPage/> }, { path: "jobs", element: <JobBoardPage/> }, { path: "jobs/:jobId", element: <JobDetailPage/> },
+    { path: "career", element: <CareerEntryPage/> }, { path: "about", element: <AboutPage/> }, { path: "profile", element: <StudentProfilePage/> }, { path: "jobs", element: <JobBoardPage/> }, { path: "jobs/:jobId", element: <JobDetailPage/> },
     { element: <RequireAuth/>, children: [
-      { path: "dashboard", element: <DashboardPage/> }, { path: "settings/security", element: <SecuritySettingsPage/> }, { path: "cart", element: <CartPage/> }, { path: "purchases", element: <PurchasesPage/> }, { path: "community", element: <CommunityPage/> },
+      { path: "dashboard", element: <WorkspaceLandingPage/> }, { path: "onboarding", element: <OnboardingPage/> }, { path: "org", element: <RequireRole allowedRoles={["ORGANIZATION_ADMIN", "COMPANY_ADMIN"]}/>, children: [{ index: true, element: <OrganizationAdminPage/> }] }, { path: "admin/users", element: <RequireRole requiredPlatformPermission="users.manage"/>, children: [{ index: true, element: <AdminUsersPage/> }] }, { path: "admin/onboarding", element: <RequireRole requiredPlatformPermission="onboarding.review"/>, children: [{ index: true, element: <PlatformOnboardingPage/> }] }, { path: "settings/security", element: <SecuritySettingsPage/> }, { path: "cart", element: <CartPage/> }, { path: "purchases", element: <PurchasesPage/> }, { path: "community", element: <CommunityPage/> },
       { path: "jobs/saved", element: <SavedJobsPage/> }, { path: "jobs/alerts", element: <JobAlertsPage/> }, { path: "applications", element: <MyApplicationsPage/> }, { path: "applications/:applicationId", element: <MyApplicationsPage/> }, { path: "profile/career", element: <CareerProfilePage/> },
       { element: <RequireRole allowedRoles={RECRUITMENT_ROLES}/>, children: [
         { path: "recruiter", element: <RecruiterPage/> }, { path: "recruiter/interviews", element: <RecruiterInterviewsPage/> }, { path: "recruiter/jobs/:jobId/applications", element: <RecruiterApplicationsPage/> },
@@ -62,7 +69,7 @@ export const router = createBrowserRouter([
       { element: <RequireRole allowedRoles={INSTRUCTOR_ROLES}/>, children: [
         { path: "teach", element: <InstructorDashboardPage/> }, { path: "teach/courses/new", element: <InstructorCoursePage/> }, { path: "teach/courses/:courseId", element: <InstructorCoursePage/> }, { path: "teach/courses/:courseId/assessments", element: <InstructorAssessmentsPage/> }, { path: "teach/courses/:courseId/assessments/:assessmentId", element: <InstructorAssessmentsPage/> }, { path: "teach/courses/:courseId/assessments/:assessmentId/submissions", element: <InstructorAssessmentsPage/> }, { path: "teach/courses/:courseId/assessments/:assessmentId/submissions/:attemptId", element: <InstructorAssessmentsPage/> },
       ] },
-      { path: "learn", element: <LearningDashboardPage/> }, { path: "certificates", element: <CertificateCollectionPage/> }, { path: "learn/:enrollmentId", element: <LearningPage/> }, { path: "learn/:enrollmentId/assessments", element: <StudentAssessmentsPage/> }, { path: "learn/:enrollmentId/assessments/:assessmentId", element: <StudentAssessmentsPage/> }, { path: "learn/:enrollmentId/assessments/:assessmentId/attempts/:attemptId", element: <StudentAssessmentsPage/> },
+      { path: "learn", element: <LearningDashboardPage/> }, { path: "assignments", element: <StudentAssignmentsPage/> }, { path: "grades", element: <StudentGradesPage/> }, { path: "certificates", element: <CertificateCollectionPage/> }, { path: "learn/:enrollmentId", element: <LearningPage/> }, { path: "learn/:enrollmentId/assessments", element: <StudentAssessmentsPage/> }, { path: "learn/:enrollmentId/assessments/:assessmentId", element: <StudentAssessmentsPage/> }, { path: "learn/:enrollmentId/assessments/:assessmentId/attempts/:attemptId", element: <StudentAssessmentsPage/> },
     ] },
     { path: "*", element: <Navigate to="/" replace/> },
   ] },

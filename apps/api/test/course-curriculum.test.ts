@@ -8,6 +8,13 @@ test("section inputs trim labels and apply the empty description default", () =>
   assert.equal(updateSectionSchema.safeParse({}).success, false);
 });
 
+test("marketplace query accepts an unfiltered catalog while preserving strict nonempty filter rules", () => {
+  assert.deepEqual(marketplaceQuerySchema.parse({}), { sort: "newest", page: 1, limit: 12 });
+  assert.equal(marketplaceQuerySchema.safeParse({ language: "" }).success, false);
+  assert.equal(marketplaceQuerySchema.safeParse({ instructor: "" }).success, false);
+  assert.equal(marketplaceQuerySchema.safeParse({ unexpected: "value" }).success, false);
+});
+
 test("section ordering requires distinct stable IDs", () => {
   const validId = "a".repeat(24);
   assert.equal(sectionOrderSchema.safeParse({ sectionIds: [validId] }).success, true);

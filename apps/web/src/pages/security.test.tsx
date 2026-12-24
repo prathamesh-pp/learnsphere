@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   mfaStatus: { data: { data: { enabled: false } }, isLoading: false, isError: false, refetch: vi.fn() } as unknown,
   beginSetup: vi.fn(),
   confirmSetup: vi.fn(),
+  disableMfa: vi.fn(),
   rotateSession: vi.fn(),
   requestRecovery: vi.fn(),
   confirmRecovery: vi.fn(),
@@ -21,6 +22,7 @@ vi.mock("../services/api", async (importOriginal) => {
     useMfaStatusQuery: () => mocks.mfaStatus,
     useBeginMfaSetupMutation: () => [mocks.beginSetup, { isLoading: false }],
     useConfirmMfaSetupMutation: () => [mocks.confirmSetup, { isLoading: false }],
+    useDisableMfaMutation: () => [mocks.disableMfa, { isLoading: false }],
     useRotateSessionMutation: () => [mocks.rotateSession, { isLoading: false }],
     useRequestAccountRecoveryMutation: () => [mocks.requestRecovery, { isLoading: false, isError: false }],
     useConfirmAccountRecoveryMutation: () => [mocks.confirmRecovery, { isLoading: false, isError: false }],
@@ -66,6 +68,19 @@ describe("security settings and password recovery", () => {
     fireEvent.change(screen.getByLabelText("6-digit verification code"), { target: { value: "000000" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm and enable MFA" }));
     expect((await screen.findByRole("alert")).textContent).toContain("The MFA setup could not be confirmed.");
+  });
+
+  it("requires password and a valid factor to disable optional MFA", async () => {
+    mocks.mfaStatus = { data: { data: { enabled: true, required: false } }, isLoading: false, isError: false, refetch: vi.fn() };
+    mocks.disableMfa.mockReturnValue({ unwrap: () => Promise.resolve({ data: { enabled: false, sessionsRevoked: true } }) });
+    render(<MemoryRouter initialEntries={["/security"]}><Routes><Route path="/security" element={<SecuritySettingsPage />} /><Route path="/login" element={<p>Sign in again</p>} /></Routes></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: "Disable MFA" }));
+    expect(screen.getByLabelText("Password")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "a-long-test-password" } });
+    fireEvent.change(screen.getByLabelText("Authenticator code"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm and disable MFA" }));
+    await waitFor(() => expect(mocks.disableMfa).toHaveBeenCalledWith({ password: "a-long-test-password", totpCode: "123456" }));
+    expect(await screen.findByText("Sign in again")).toBeTruthy();
   });
 
   it("requests and confirms password recovery via token link", async () => {

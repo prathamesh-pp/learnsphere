@@ -9,8 +9,12 @@ const accepted = {
     [".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
     [".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"],
   ]),
+  assignment: new Map([
+    [".pdf", "application/pdf"], [".txt", "text/plain"], [".png", "image/png"], [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"],
+    [".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+  ]),
 } as const;
-export const maxMediaBytes = { video: 100 * 1000 * 1000, document: 10 * 1000 * 1000, resource: 10 * 1000 * 1000 } as const;
+export const maxMediaBytes = { video: 100 * 1000 * 1000, document: 10 * 1000 * 1000, resource: 10 * 1000 * 1000, assignment: 10 * 1000 * 1000 } as const;
 export const allowedMediaTypes = accepted;
 
 export const uploadGrantSchema = z.object({
@@ -22,6 +26,10 @@ export const uploadGrantSchema = z.object({
   const extension = input.fileName.slice(input.fileName.lastIndexOf(".")).toLowerCase();
   if ((accepted[input.purpose] as ReadonlyMap<string, string>).get(extension) !== input.contentType) context.addIssue({ code: "custom", path: ["contentType"], message: "File extension and MIME type do not match an allowed format." });
   if (input.sizeBytes > maxMediaBytes[input.purpose]) context.addIssue({ code: "custom", path: ["sizeBytes"], message: "File exceeds the size limit for this resource type." });
+});
+export const assignmentUploadGrantSchema = z.object({ fileName: z.string().trim().min(1).max(180).refine((name) => !/[\\/\0]/.test(name) && name !== "." && name !== ".."), contentType: z.string().trim().toLowerCase().max(120), sizeBytes: z.number().int().positive().max(maxMediaBytes.assignment) }).strict().superRefine((input, context) => {
+  const extension = input.fileName.slice(input.fileName.lastIndexOf(".")).toLowerCase();
+  if (accepted.assignment.get(extension) !== input.contentType) context.addIssue({ code: "custom", path: ["contentType"], message: "File extension and MIME type do not match an allowed format." });
 });
 export const finalizeMediaSchema = z.object({
   public_id: z.string().min(1).max(255),

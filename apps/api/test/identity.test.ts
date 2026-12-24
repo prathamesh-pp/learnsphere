@@ -8,7 +8,7 @@ import { createAuthController } from "../src/controllers/auth.controller.js";
 import { createOpaqueToken, deriveCsrfToken, sha256 } from "../src/security/auth-crypto.js";
 import { createRecoveryCodes, createTotp, decryptTotpSecret, encryptTotpSecret, generateTotpSecret, verifyTotp } from "../src/security/mfa-crypto.js";
 import { hashPassword, verifyPassword } from "../src/services/password.service.js";
-import { PrismaInvalidCredentialsError } from "../src/services/prisma-identity.service.js";
+import { PrismaDevelopmentRecoveryError, PrismaIdentityService, PrismaInvalidCredentialsError, PrismaMfaRequiredError, PrismaMfaSetupRequiredError } from "../src/services/prisma-identity.service.js";
 import { registrationSchema } from "../src/validators/auth.validators.js";
 
 const testConfig = loadConfig({
@@ -59,6 +59,23 @@ test("recovery codes are random and unique", () => {
   assert.ok(codes.every((code) => /^[A-F0-9]{16}$/.test(code)));
 });
 
+test("local organization-admin recovery is blocked before any database query outside development", async () => {
+  let queries = 0;
+  const prisma = { $queryRaw: async () => { queries += 1; return []; } } as never;
+  const service = new PrismaIdentityService(prisma, testConfig);
+  await assert.rejects(service.recoverLocalOrganizationAdminAccess({ newPassword: "a-new-local-password-long-enough", requestId: "test-recovery-guard" }), (error: unknown) => error instanceof PrismaDevelopmentRecoveryError && error.code === "DEVELOPMENT_ONLY");
+  assert.equal(queries, 0);
+});
+
+test("local organization-admin recovery rejects a non-exact database target before querying it", async () => {
+  let queries = 0;
+  const prisma = { $queryRaw: async () => { queries += 1; return []; } } as never;
+  const developmentConfig = loadConfig({ NODE_ENV: "development", DATABASE_URL: "postgresql://learnsphere_test:local@127.0.0.1:5432/learnsphere_identity_test", MFA_ENCRYPTION_KEY: randomBytes(32).toString("base64url") });
+  const service = new PrismaIdentityService(prisma, developmentConfig);
+  await assert.rejects(service.recoverLocalOrganizationAdminAccess({ newPassword: "a-new-local-password-long-enough", requestId: "test-recovery-target" }), (error: unknown) => error instanceof PrismaDevelopmentRecoveryError && error.code === "DATABASE_TARGET_REJECTED");
+  assert.equal(queries, 0);
+});
+
 test("CSRF requires the session-bound token and Origin is exact", () => {
   const token = "a".repeat(43);
   const request = { method: "POST", get: (name: string) => name === "x-csrf-token" ? token : undefined, authContext: { csrfTokenHash: sha256(token) } };
@@ -102,6 +119,25 @@ test("login API errors do not expose credentials or internal details", async () 
   );
   assert.equal(responseStatus, 401);
   assert.doesNotMatch(JSON.stringify(responseBody), /submitted-secret|passwordHash|stack|token/);
+});
+
+test("login API exposes MFA challenge only after valid password and keeps privileged setup required", async () => {
+  for (const [error, expectedStatus, expectedCode] of [
+    [new PrismaMfaRequiredError(), 401, "MFA_REQUIRED"],
+    [new PrismaMfaSetupRequiredError(), 403, "MFA_SETUP_REQUIRED"],
+  ] as const) {
+    let responseStatus = 0;
+    let responseBody: unknown;
+    const identity = { login: async () => { throw error; } } as never;
+    await createAuthController(testConfig, undefined, identity).login(
+      { body: { email: "user@example.com", password: "submitted-secret" } } as never,
+      { status(code: number) { responseStatus = code; return this; }, json(body: unknown) { responseBody = body; return this; } } as never,
+      (unexpected: unknown) => { throw unexpected; },
+    );
+    assert.equal(responseStatus, expectedStatus);
+    assert.equal((responseBody as { error: { code: string } }).error.code, expectedCode);
+    assert.doesNotMatch(JSON.stringify(responseBody), /submitted-secret|passwordHash|stack|token/);
+  }
 });
 
 test("session cookies are HttpOnly, SameSite=Lax, and production uses the secure host cookie", () => {

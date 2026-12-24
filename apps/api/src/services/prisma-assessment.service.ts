@@ -143,6 +143,30 @@ export class PrismaAssessmentService {
     }));
   }
 
+  async listStudentAssignments(studentId: string) {
+    const enrollments = await this.prisma.enrollment.findMany({
+      where: { studentId, status: { in: ["active", "completed"] } },
+      select: { id: true, courseId: true, course: { select: { title: true } } },
+      orderBy: { updatedAt: "desc" },
+    });
+    const now = new Date();
+    const rows = await Promise.all(enrollments.map(async (enrollment) => {
+      const assessments = await this.listStudentAssessments(studentId, enrollment.courseId);
+      return Promise.all(assessments.filter((item) => item.type === "assignment").map(async (item) => {
+        const attempts = await this.prisma.assessmentAttempt.findMany({
+          where: { assessmentId: item.id, studentId }, orderBy: { attemptNumber: "desc" },
+          select: { id: true, attemptNumber: true, state: true, gradingStatus: true, marksAwarded: true, feedback: true, submittedAt: true, gradedAt: true },
+        });
+        const latest = attempts[0] ?? null;
+        const overdue = Boolean(item.availableUntil && item.availableUntil <= now && !latest);
+        return { ...item, enrollmentId: enrollment.id, courseTitle: enrollment.course.title, attempts, latestAttempt: latest,
+          status: latest?.state === "GRADED" ? "graded" : latest ? "submitted" : overdue ? "overdue" : "not_started",
+          resubmissionAllowed: item.attemptsRemaining > 0 && item.currentlyAvailable };
+      }));
+    }));
+    return rows.flat();
+  }
+
   async studentAttemptHistory(studentId: string, courseId: string, assessmentId: string) {
     const { tenantId } = await this.assertStudentEnrollment(this.prisma, courseId, studentId);
     const assessment = await this.prisma.assessment.findFirst({ where: { id: assessmentId, courseId, tenantId, status: "published" } });
@@ -170,7 +194,7 @@ export class PrismaAssessmentService {
     if (!assessment) throw new PrismaAssessmentError(404, "NOT_FOUND");
     const attempt = await this.prisma.assessmentAttempt.findFirst({
       where: { id: attemptId, assessmentId, courseId, tenantId },
-      include: { student: { select: { id: true, displayName: true, emailNormalized: true } }, answers: true },
+      include: { student: { select: { id: true, displayName: true, emailNormalized: true } }, answers: true, mediaAssets: { where: { state: "ready", deletedAt: null, purpose: "assignment" }, select: { id: true, format: true, mimeType: true, sizeBytes: true, createdAt: true, intent: { select: { fileName: true } } } } },
     });
     if (!attempt) throw new PrismaAssessmentError(404, "NOT_FOUND");
     const questions = await this.prisma.assessmentQuestion.findMany({ where: { assessmentId }, orderBy: { position: "asc" }, include: { options: true } });
@@ -178,6 +202,7 @@ export class PrismaAssessmentService {
     return {
       assessment,
       attempt: (({ student: _student, answers: _answers, ...safeAttempt }) => safeAttempt)(attempt),
+      attachments: (attempt.mediaAssets ?? []).map((asset) => ({ ...asset, sizeBytes: Number(asset.sizeBytes) })),
       student: { id: attempt.student.id, displayName: attempt.student.displayName, email: attempt.student.emailNormalized },
       questions: questions.map((question) => {
         const answer = answers.get(question.id);
@@ -526,7 +551,7 @@ export class PrismaAssessmentService {
     if (expired?.expiresAt && expired.expiresAt <= new Date()) await this.submitAttempt(studentId, courseId, assessmentId, attemptId);
     const attempt = await this.prisma.assessmentAttempt.findFirst({
       where: { id: attemptId, assessmentId, courseId, tenantId, studentId },
-      include: { questionOrder: { orderBy: { position: "asc" }, include: { question: { include: { options: true } } } }, answers: true },
+      include: { questionOrder: { orderBy: { position: "asc" }, include: { question: { include: { options: true } } } }, answers: true, mediaAssets: { where: { state: "ready", deletedAt: null, purpose: "assignment" }, select: { id: true, format: true, mimeType: true, sizeBytes: true, createdAt: true, intent: { select: { fileName: true } } } } },
     });
     if (!attempt) throw new PrismaAssessmentError(404, "NOT_FOUND");
 
@@ -551,6 +576,6 @@ export class PrismaAssessmentService {
       };
     });
 
-    return { attempt: { ...attempt, questionOrder: attempt.questionOrder.map((entry) => ({ questionId: entry.questionId })) }, questions, canReview: reveal };
+    return { attempt: { ...attempt, questionOrder: attempt.questionOrder.map((entry) => ({ questionId: entry.questionId })) }, attachments: (attempt.mediaAssets ?? []).map((asset) => ({ ...asset, sizeBytes: Number(asset.sizeBytes) })), questions, canReview: reveal };
   }
 }

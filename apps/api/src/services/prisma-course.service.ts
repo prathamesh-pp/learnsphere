@@ -557,11 +557,13 @@ export class PrismaCourseService {
         where: { id: courseId, ownerScope: "organization", status: "published" },
       });
       if (!course || !course.tenantId) throw new PrismaCourseError(404, "NOT_FOUND");
-      const membership = await tx.organizationMembership.findFirst({
-        where: { tenantId: course.tenantId, userId: actorId, status: "active", organization: { status: "active" } },
+      let membership = await tx.organizationMembership.findUnique({
+        where: { tenantId_userId: { tenantId: course.tenantId, userId: actorId } },
         include: { roleBindings: { select: { role: true } } },
       });
-      if (!membership || !rolesAllow(membership.roleBindings.map((r) => r.role), "course.read")) throw new PrismaCourseError(403, "FORBIDDEN");
+      if (!membership || membership.status !== "active" || !rolesAllow(membership.roleBindings.map((role) => role.role), "course.read")) {
+        throw new PrismaCourseError(403, "FORBIDDEN");
+      }
       const totalLessons = await tx.lesson.count({
         where: { tenantId: course.tenantId, courseId: course.id, status: "published" },
       });
@@ -736,6 +738,109 @@ export class PrismaCourseService {
       ...result,
       progress: { lessonId, isComplete: true, completedAt: result.progress.completedAt },
       enrollment: { ...(refreshedEnrollment ?? current), progress: { completedLessons: current.completedLessons, totalLessons: current.totalLessons, percent: current.progressPercent } },
+    };
+  }
+
+  async studentOverview(studentId: string) {
+    const now = new Date();
+    const [enrollments, recentProgress, attempts] = await Promise.all([
+      this.prisma.enrollment.findMany({
+        where: { studentId, status: { in: ["active", "completed"] } },
+        include: { course: { select: { id: true, title: true } } },
+      }),
+      this.prisma.lessonProgress.findMany({
+        where: { studentId },
+        orderBy: { lastAccessedAt: "desc" },
+        take: 5,
+        include: {
+          lesson: { select: { id: true, title: true, contentType: true } },
+          course: { select: { id: true, title: true } },
+        },
+      }),
+      this.prisma.assessmentAttempt.findMany({
+        where: { studentId, state: { in: ["SUBMITTED", "GRADED"] } },
+        orderBy: { updatedAt: "desc" },
+        take: 25,
+        include: {
+          assessment: {
+            select: {
+              id: true,
+              title: true,
+              type: true,
+              totalMarks: true,
+              passingPercentage: true,
+              resultVisibility: true,
+            },
+          },
+          course: { select: { id: true, title: true } },
+        },
+      }),
+    ]);
+
+    const enrollmentByCourse = new Map(enrollments.map((e) => [e.courseId, e]));
+    const courseIds = enrollments.map((e) => e.courseId);
+
+    const assessments = courseIds.length
+      ? await this.prisma.assessment.findMany({
+          where: {
+            courseId: { in: courseIds },
+            status: "published",
+            OR: [{ availableUntil: null }, { availableUntil: { gt: now } }],
+          },
+          orderBy: [{ availableUntil: "asc" }, { createdAt: "desc" }],
+          take: 12,
+        })
+      : [];
+
+    const attemptsByAssessment = new Map<string, number>();
+    for (const a of attempts) {
+      attemptsByAssessment.set(a.assessmentId, (attemptsByAssessment.get(a.assessmentId) ?? 0) + 1);
+    }
+
+    return {
+      recentLessons: recentProgress.map((p) => ({
+        lessonId: p.lessonId,
+        lessonTitle: p.lesson.title,
+        contentType: p.lesson.contentType,
+        courseId: p.courseId,
+        courseTitle: p.course.title,
+        enrollmentId: p.enrollmentId,
+        isComplete: p.isComplete,
+        lastAccessedAt: p.lastAccessedAt,
+      })),
+      upcomingAssessments: assessments.map((a) => ({
+        id: a.id,
+        title: a.title,
+        type: a.type,
+        courseId: a.courseId,
+        courseTitle: enrollmentByCourse.get(a.courseId)?.course.title ?? "Course",
+        enrollmentId: enrollmentByCourse.get(a.courseId)?.id ?? "",
+        availableUntil: a.availableUntil,
+        attemptLimit: a.attemptLimit,
+        attemptsUsed: attemptsByAssessment.get(a.id) ?? 0,
+        totalMarks: a.totalMarks,
+      })),
+      grades: attempts.map((a) => {
+        const visible = a.state === "GRADED" || a.assessment.resultVisibility === "immediate";
+        return {
+          attemptId: a.id,
+          assessmentId: a.assessmentId,
+          assessmentTitle: a.assessment.title,
+          type: a.assessment.type,
+          courseId: a.courseId,
+          courseTitle: a.course.title,
+          enrollmentId: enrollmentByCourse.get(a.courseId)?.id ?? "",
+          state: a.state,
+          gradingStatus: a.gradingStatus,
+          marksAwarded: visible ? a.marksAwarded : null,
+          totalMarks: a.assessment.totalMarks,
+          percentage: visible ? a.percentage : null,
+          passed: visible ? a.passed : null,
+          feedback: a.state === "GRADED" ? a.feedback : "",
+          submittedAt: a.submittedAt,
+          gradedAt: a.gradedAt,
+        };
+      }),
     };
   }
 }

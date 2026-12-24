@@ -3,12 +3,14 @@ import express from "express";
 import helmet from "helmet";
 import { randomUUID } from "node:crypto";
 import { createAuthRouter } from "./routes/auth.routes.js";
+import { createAdminUsersRouter, createPublicInvitationRouter } from "./routes/admin-users.routes.js";
 import { csrfProtection, originProtection, resolveOptionalSession } from "./middleware/auth.middleware.js";
 import { isDatabaseReady } from "./config/database.js";
 import type { AppConfig } from "./config/env.js";
 import { createHealthRouter } from "./routes/health.routes.js";
 import type { RequestHandler } from "express";
 import { createOrganizationRouter } from "./routes/organization.routes.js";
+import { createOnboardingRouter } from "./routes/onboarding.routes.js";
 import { createCourseRouter } from "./routes/course.routes.js";
 import { createAssessmentRouter } from "./routes/assessment.routes.js";
 import { createCertificateRouter, createPublicCertificateRouter } from "./routes/certificate.routes.js";
@@ -21,6 +23,7 @@ import { createCommunityRouter } from "./routes/community.routes.js";
 import { createJobsRouter, createPublicJobsRouter } from "./modules/jobs/jobs.routes.js";
 import type { PrismaIdentityService } from "./services/prisma-identity.service.js";
 import type { PrismaJobsService } from "./services/prisma-jobs.service.js";
+import type { PrismaAdminUsersService } from "./services/prisma-admin-users.service.js";
 
 export type AppDependencies = Readonly<{
   checkDatabaseReady: () => Promise<boolean>;
@@ -30,6 +33,8 @@ export type AppDependencies = Readonly<{
   identityService?: PrismaIdentityService;
   /** Jobs service boundary for DB-independent HTTP contract tests. */
   jobsService?: PrismaJobsService;
+  /** Admin users service boundary for HTTP tests. */
+  adminUsersService?: PrismaAdminUsersService;
 }>;
 
 declare global {
@@ -42,6 +47,7 @@ export function createApp(config: AppConfig, dependencies: AppDependencies = {
   const app = express();
   app.locals.config = config;
   app.locals.jobsService = dependencies.jobsService;
+  app.locals.adminUsersService = dependencies.adminUsersService;
 
   app.use((request, response, next) => {
     request.auditRequestId = randomUUID();
@@ -61,10 +67,13 @@ export function createApp(config: AppConfig, dependencies: AppDependencies = {
     app.get("/api/docs", (_request, response) => response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'").type("html").send(apiDocsHtml));
   }
   app.use("/api/v1/auth", createAuthRouter(config, dependencies.identityService));
+  app.use("/api/v1", createPublicInvitationRouter(config));
   app.use("/api/v1", createMarketplaceRouter());
   app.use("/api/v1", createPublicJobsRouter());
   app.use(createPublicCertificateRouter());
   app.use("/api/v1", createOrganizationRouter(config));
+  app.use("/api/v1", createAdminUsersRouter(config));
+  app.use("/api/v1", createOnboardingRouter(config));
   app.use("/api/v1", createCourseRouter(config));
   app.use("/api/v1", createAssessmentRouter(config));
   app.use("/api/v1", createPaymentRouter(config));

@@ -3,6 +3,7 @@ import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
 import { PrismaAssessmentError, PrismaAssessmentService } from "../src/services/prisma-assessment.service.js";
 import { answerInputSchema, assessmentInputSchema, questionInputSchema, updateAssessmentSchema, updateQuestionSchema } from "../src/validators/assessment.validators.js";
+import { assignmentUploadGrantSchema } from "../src/validators/media.validators.js";
 
 const validAssessment = { title: "Final exam", description: "", instructions: "Read each question", type: "timed_exam", passingPercentage: 70, durationMinutes: 60, attemptLimit: 2, availableFrom: null, availableUntil: null, randomizeQuestions: true, allowAnswerReview: true, resultVisibility: "after_grading" } as const;
 
@@ -37,6 +38,14 @@ test("all six question types validate according to grading rules", () => {
   assert.equal(questionInputSchema.safeParse({ ...base, type: "long_answer", options: [], correctAnswers: [], autoGrade: false }).success, true);
   assert.equal(questionInputSchema.safeParse({ ...base, type: "fill_blank", options: [], correctAnswers: ["42"], autoGrade: true }).success, true);
   assert.equal(assessmentInputSchema.safeParse({ ...validAssessment, requiredForCompletion: true }).success, true);
+});
+
+test("assignment attachment grants enforce safe names, MIME-extension pairing, size, and file count policy input", () => {
+  const valid = { fileName: "submission.pdf", contentType: "application/pdf", sizeBytes: 1024 };
+  assert.equal(assignmentUploadGrantSchema.safeParse(valid).success, true);
+  assert.equal(assignmentUploadGrantSchema.safeParse({ ...valid, fileName: "../submission.pdf" }).success, false);
+  assert.equal(assignmentUploadGrantSchema.safeParse({ ...valid, contentType: "text/html" }).success, false);
+  assert.equal(assignmentUploadGrantSchema.safeParse({ ...valid, sizeBytes: 10 * 1024 * 1024 + 1 }).success, false);
 });
 
 test("assessment access requires current course-read membership even when enrolled", async () => {

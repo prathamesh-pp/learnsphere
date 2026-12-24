@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { PrismaAssessmentError } from "../services/prisma-assessment.service.js";
+import { PrismaMediaError } from "../services/prisma-media.service.js";
 import { prismaServices } from "../services/prisma-runtime.js";
 
 function fail(error: unknown, response: Response, next: NextFunction) {
@@ -7,6 +8,7 @@ function fail(error: unknown, response: Response, next: NextFunction) {
     const message = error.status === 404 ? "The requested resource was not found." : error.status === 403 ? "Access is not permitted." : error.status === 422 || error.status === 400 ? "Request input is invalid." : "The requested operation could not be completed.";
     response.status(error.status).json({ error: { code: error.code, message } }); return;
   }
+  if (error instanceof PrismaMediaError) { response.status(error.status).json({ error: { code: error.code, message: error.status === 404 ? "The requested resource was not found." : "The requested operation could not be completed." } }); return; }
   next(error);
 }
 const wrap = (action: (request: Request, response: Response) => Promise<unknown>, status = 200) => async (request: Request, response: Response, next: NextFunction) => {
@@ -45,6 +47,11 @@ export const assessmentController = {
   gradeAnswer: wrap(async (r) => ({ answer: answerView(await service(r).gradeAnswer(actor(r), param(r, "courseId"), param(r, "assessmentId"), param(r, "attemptId"), param(r, "questionId"), r.body.marksAwarded, r.body.feedback)) })),
   finalize: wrap(async (r) => attemptView(await service(r).finalizeGrading(actor(r), param(r, "courseId"), param(r, "assessmentId"), param(r, "attemptId"), r.body.feedback))),
   studentList: wrap(async (r) => (await service(r).listStudentAssessments(actor(r), param(r, "courseId"))).map((item) => assessmentView(item))),
+  studentAssignments: wrap(async (r) => (await service(r).listStudentAssignments(actor(r))).map((item) => assessmentView(item))),
+  assignmentUploadGrant: wrap(async (r) => prismaServices(r.app.locals.config).media.createAssignmentUploadGrant(actor(r), param(r, "courseId"), param(r, "attemptId"), r.body, String(r.auditRequestId)), 201),
+  assignmentUpload: async (r: Request, res: Response, next: NextFunction) => { try { const length = Number(r.headers["content-length"]); if (!Number.isSafeInteger(length) || length < 1) { r.resume(); res.status(411).json({ error: { code: "CONTENT_LENGTH_REQUIRED", message: "A valid upload size is required." } }); return; } const asset = await prismaServices(r.app.locals.config).media.uploadAndVerifyAssignmentMedia(actor(r), param(r, "courseId"), param(r, "attemptId"), param(r, "intentId"), r, length, String(r.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase()); res.setHeader("Cache-Control", "no-store"); res.status(201).json({ data: asset }); } catch (error) { fail(error, res, next); } },
+  assignmentAttachmentAccess: wrap(async (r) => prismaServices(r.app.locals.config).media.createAssignmentAttachmentAccess(actor(r), param(r, "assetId"), "attachment")),
+  removeAssignmentAttachment: wrap(async (r) => prismaServices(r.app.locals.config).media.removeAssignmentAttachment(actor(r), param(r, "assetId"))),
   history: wrap(async (r) => (await service(r).studentAttemptHistory(actor(r), param(r, "courseId"), param(r, "assessmentId"))).map((item) => attemptView(item))),
   start: wrap(async (r) => attemptView(await service(r).startAttempt(actor(r), param(r, "courseId"), param(r, "assessmentId"))), 201),
   getAttempt: wrap(async (r) => { const data = await service(r).getAttempt(actor(r), param(r, "courseId"), param(r, "assessmentId"), param(r, "attemptId")); return { ...data, attempt: attemptView(data.attempt), questions: data.questions.map((item) => questionView(item)) }; }),
