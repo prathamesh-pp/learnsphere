@@ -127,3 +127,12 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     mfaEncryptionKey: Buffer.from(result.data.MFA_ENCRYPTION_KEY, "base64url"),
   });
 }
+
+export function allowedWebOrigins(config: Pick<AppConfig, "nodeEnv" | "webOrigin">): ReadonlySet<string> {
+  const origins = new Set([config.webOrigin]);
+  if (config.nodeEnv !== "production") {
+    origins.add("http://localhost:5173");
+    origins.add("http://127.0.0.1:5173");
+  }
+  return origins;
+}

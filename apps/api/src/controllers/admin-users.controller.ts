@@ -7,6 +7,7 @@ import { PrismaAdminUsersError } from "../services/prisma-admin-users.service.js
 import { prismaServices } from "../services/prisma-runtime.js";
 
 const requestId = (req: Request) => req.auditRequestId ?? randomUUID();
+const boundedInteger = (value: unknown, fallback: number, max = 1000) => typeof value === "string" && /^\d+$/.test(value) ? Math.min(max, Math.max(1, Number(value))) : fallback;
 
 function handleError(error: unknown, res: Response, next: NextFunction) {
   if (error instanceof PrismaAdminUsersError) {
@@ -36,12 +37,15 @@ export function createAdminUsersController(config: AppConfig) {
         ...(typeof req.query.role === "string" ? { role: req.query.role } : {}),
         ...(req.query.status === "active" || req.query.status === "suspended" ? { status: req.query.status } : {}),
         ...(typeof req.query.search === "string" ? { search: req.query.search } : {}),
+        page: boundedInteger(req.query.page, 1),
       }),
     ),
     updateUserStatus: run((req) =>
       service(req).updateUserStatus(req.authContext!.userId, String(req.params.userId), req.body.status, requestId(req)),
     ),
-    listOrganizations: run((req) => service(req).listOrganizations()),
+    listOrganizations: run((req) => service(req).listOrganizations(boundedInteger(req.query.limit, 50, 100), { ...(typeof req.query.search === "string" ? { search: req.query.search } : {}), ...(req.query.status === "active" || req.query.status === "suspended" ? { status: req.query.status } : {}), page: boundedInteger(req.query.page, 1) })),
+    organizationDetail: run((req) => service(req).organizationDetail(String(req.params.organizationId))),
+    updateOrganizationStatus: run((req) => service(req).updateOrganizationStatus(req.authContext!.userId, String(req.params.organizationId), req.body.status, requestId(req))),
     createOrganization: run(
       (req) =>
         service(req).createOrganization(

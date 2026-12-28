@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { after, afterEach, test } from "node:test";
-import { PrismaAssessmentService } from "../../src/services/prisma-assessment.service.js";
+import { PrismaAssessmentError, PrismaAssessmentService } from "../../src/services/prisma-assessment.service.js";
+import { PrismaBatchError, PrismaBatchService } from "../../src/services/prisma-batch.service.js";
 import { PrismaCertificateService } from "../../src/services/prisma-certificate.service.js";
 import { PrismaMediaService, PrismaMediaError } from "../../src/services/prisma-media.service.js";
 import { PrismaCourseError, PrismaCourseService } from "../../src/services/prisma-course.service.js";
@@ -57,6 +58,7 @@ async function addMember(organizationId: string, userId: string, roles: readonly
 
 afterEach(async () => {
   for (const courseId of courseIds) {
+    await prisma.batchCourse.deleteMany({ where: { courseId } });
     await prisma.assessmentAnswer.deleteMany({ where: { courseId } });
     await prisma.assessmentAttemptQuestion.deleteMany({ where: { attempt: { courseId } } });
     await prisma.assessmentAttempt.deleteMany({ where: { courseId } });
@@ -66,6 +68,8 @@ afterEach(async () => {
     await prisma.courseRequiredAssessment.deleteMany({ where: { courseId } });
     await prisma.courseRequiredSection.deleteMany({ where: { courseId } });
     await prisma.assessment.deleteMany({ where: { courseId } });
+    await prisma.mediaAsset.deleteMany({ where: { courseId } });
+    await prisma.mediaUploadIntent.deleteMany({ where: { courseId } });
     await prisma.lessonProgress.deleteMany({ where: { courseId } });
     await prisma.enrollment.deleteMany({ where: { courseId } });
     await prisma.lesson.deleteMany({ where: { courseId } });
@@ -75,6 +79,9 @@ afterEach(async () => {
   }
   courseIds.clear();
   for (const organizationId of organizationIds) {
+    await prisma.batchMembership.deleteMany({ where: { tenantId: organizationId } });
+    await prisma.batchCourse.deleteMany({ where: { tenantId: organizationId } });
+    await prisma.batch.deleteMany({ where: { tenantId: organizationId } });
     await prisma.auditEvent.deleteMany({ where: { tenantId: organizationId } });
     await prisma.organizationMembership.deleteMany({ where: { tenantId: organizationId } });
     await prisma.organization.deleteMany({ where: { id: organizationId } });
@@ -191,6 +198,46 @@ test("assignment attachments persist to the owned attempt, reject cross-student 
   assert.equal(deletions, 1);
 });
 
+test("private lesson media enforces enrollment, tenant, guessed-ID, parent, and attachment checks", async () => {
+  const owner = await createUser("Private Media Owner");
+  const studentA = await createUser("Private Media Student A");
+  const studentAWithoutEnrollment = await createUser("Private Media Student A Without Enrollment");
+  const studentB = await createUser("Private Media Student B");
+  const orgA = await createOrganization(owner.id, ["ORGANIZATION_ADMIN", "INSTRUCTOR"]);
+  const orgB = await createOrganization(studentB.id, ["STUDENT"]);
+  await addMember(orgA.id, studentA.id, ["STUDENT"]);
+  await addMember(orgA.id, studentAWithoutEnrollment.id, ["STUDENT"]);
+  const course = await courseService.createCourse(owner.id, orgA.id, { title: "Private Media Course", slug: `private-media-${randomUUID()}`, shortDescription: "", description: "Private media test", category: "Test", difficulty: "beginner" }, `req-${runId}`);
+  courseIds.add(course.id);
+  const lesson = await prisma.lesson.create({ data: { tenantId: orgA.id, courseId: course.id, title: "Private Video", contentType: "video", position: 1, status: "draft" } });
+  const storage = {
+    createUploadGrant: async (intent: { intentId: string }) => ({ intentId: intent.intentId, uploadUrl: "/private-upload", expiresAt: new Date(Date.now() + 60_000).toISOString(), maxSizeBytes: 50_000_000 }),
+    upload: async (upload: { publicId: string; resourceType: "video" | "raw"; sizeBytes: number }) => ({ assetId: randomUUID(), publicId: upload.publicId, resourceType: upload.resourceType, deliveryType: "authenticated", format: "mp4", sizeBytes: upload.sizeBytes, durationSeconds: 12, version: 1, responseSignature: "verified" }),
+    getVerifiedAsset: async (_request: unknown, uploaded: unknown) => uploaded,
+    createDownloadGrant: async () => ({ url: "https://private-grant.invalid/once", expiresAt: new Date(Date.now() + 30_000).toISOString() }),
+    deleteAsset: async () => undefined,
+  } as never;
+  const media = new PrismaMediaService(prisma, storage);
+  const grant = await media.createLessonMediaUploadGrant(owner.id, course.id, { lessonId: lesson.id, purpose: "video", fileName: "lesson.mp4", contentType: "video/mp4", sizeBytes: 1024 }, `req-${runId}`);
+  const uploaded = await media.uploadAndVerifyLessonMedia(owner.id, course.id, lesson.id, grant.intentId, Readable.from(Buffer.alloc(1024)), 1024, "video/mp4", `req-${runId}`);
+  await prisma.lesson.update({ where: { id: lesson.id }, data: { contentData: { assetId: uploaded.asset.id, durationSeconds: 12 } } });
+  await courseService.publishCourse(owner.id, course.id, `req-${runId}`);
+  await courseService.enrollStudent(studentA.id, course.id, `req-${runId}`);
+  assert.ok((await media.createStudentMediaAccess(studentA.id, course.id, lesson.id, uploaded.asset.id)).url);
+  await assert.rejects(media.createStudentMediaAccess(studentAWithoutEnrollment.id, course.id, lesson.id, uploaded.asset.id), (error: unknown) => error instanceof PrismaMediaError && error.code === "ENROLLMENT_REQUIRED");
+  await assert.rejects(media.createStudentMediaAccess(studentB.id, course.id, lesson.id, uploaded.asset.id), (error: unknown) => error instanceof PrismaMediaError && error.status === 404);
+  const guessedId = randomUUID().replaceAll("-", "").slice(0, 24);
+  await assert.rejects(media.createStudentMediaAccess(studentA.id, course.id, lesson.id, guessedId), (error: unknown) => error instanceof PrismaMediaError && error.status === 404);
+  const otherCourse = await courseService.createCourse(owner.id, orgA.id, { title: "Wrong Parent Course", slug: `wrong-parent-${randomUUID()}`, shortDescription: "", description: "", category: "Test", difficulty: "beginner" }, `req-${runId}`);
+  courseIds.add(otherCourse.id);
+  await assert.rejects(media.createStudentMediaAccess(studentA.id, otherCourse.id, lesson.id, uploaded.asset.id), (error: unknown) => error instanceof PrismaMediaError && error.status === 404);
+  await prisma.lesson.update({ where: { id: lesson.id }, data: { contentData: {} } });
+  await assert.rejects(media.createStudentMediaAccess(studentA.id, course.id, lesson.id, uploaded.asset.id), (error: unknown) => error instanceof PrismaMediaError && error.status === 404);
+  await prisma.lesson.update({ where: { id: lesson.id }, data: { contentData: { assetId: uploaded.asset.id } } });
+  await prisma.mediaAsset.update({ where: { id: uploaded.asset.id }, data: { state: "deleted", deletedAt: new Date() } });
+  await assert.rejects(media.createStudentMediaAccess(studentA.id, course.id, lesson.id, uploaded.asset.id), (error: unknown) => error instanceof PrismaMediaError && error.status === 404);
+});
+
 test("enrollment is tenant-bound and duplicate enrollment is idempotent", async () => {
   const owner = await createUser("Enrollment Owner");
   const student = await createUser("Enrollment Student");
@@ -222,6 +269,102 @@ test("enrollment is tenant-bound and duplicate enrollment is idempotent", async 
   assert.equal(await prisma.enrollment.count({
     where: { tenantId: organization.id, courseId: course.id, studentId: student.id },
   }), 1);
+});
+
+test("two-organization course, enrollment, assessment, and submission access stays tenant-scoped", async () => {
+  const ownerA = await createUser("Tenant A Instructor");
+  const ownerB = await createUser("Tenant B Instructor");
+  const studentA = await createUser("Tenant A Student");
+  const studentB = await createUser("Tenant B Student");
+  const orgA = await createOrganization(ownerA.id, ["ORGANIZATION_ADMIN", "INSTRUCTOR"]);
+  const orgB = await createOrganization(ownerB.id, ["ORGANIZATION_ADMIN", "INSTRUCTOR"]);
+  await addMember(orgA.id, studentA.id, ["STUDENT"]);
+  await addMember(orgB.id, studentB.id, ["STUDENT"]);
+
+  const courseA = await courseService.createCourse(ownerA.id, orgA.id, {
+    title: "Tenant A Course", slug: `tenant-a-${randomUUID()}`, shortDescription: "Tenant A", description: "Tenant A course", category: "Test", difficulty: "beginner",
+  }, `req-${runId}`);
+  courseIds.add(courseA.id);
+  const lessonA = await prisma.lesson.create({ data: { tenantId: orgA.id, courseId: courseA.id, title: "Lesson", contentType: "text", content: "Content", position: 1, status: "draft" } });
+  await courseService.publishCourse(ownerA.id, courseA.id, `req-${runId}`);
+
+  await assert.rejects(courseService.getPublishedCourse(ownerB.id, courseA.id), (error: unknown) => error instanceof PrismaCourseError && error.code === "NOT_FOUND");
+  await assert.rejects(courseService.enrollStudent(studentB.id, courseA.id, `req-${runId}`), (error: unknown) => error instanceof PrismaCourseError && error.code === "FORBIDDEN");
+  await courseService.enrollStudent(studentA.id, courseA.id, `req-${runId}`);
+
+  const assessments = new PrismaAssessmentService(prisma);
+  const assignment = await assessments.createAssessment(ownerA.id, courseA.id, { title: "Tenant A Assignment", type: "assignment", passingPercentage: 0, attemptLimit: 1, allowAnswerReview: false, resultVisibility: "after_grading" });
+  await assessments.saveQuestion(ownerA.id, courseA.id, assignment.id, { type: "long_answer", text: "Answer", explanation: "", marks: 10, position: 1, required: true, options: [], correctAnswers: [], autoGrade: false, caseSensitive: false });
+  await assessments.publishAssessment(ownerA.id, courseA.id, assignment.id, "published");
+  const attempt = await assessments.startAttempt(studentA.id, courseA.id, assignment.id);
+
+  await assert.rejects(assessments.startAttempt(studentB.id, courseA.id, assignment.id), (error: unknown) => error instanceof PrismaAssessmentError && error.status === 404);
+  await assert.rejects(assessments.getAttempt(studentB.id, courseA.id, assignment.id, attempt.id), (error: unknown) => error instanceof PrismaAssessmentError && error.status === 404);
+  await assert.rejects(assessments.listInstructorAssessments(ownerB.id, courseA.id), (error: unknown) => error instanceof PrismaAssessmentError && error.status === 404);
+  await assessments.saveAnswer(studentA.id, courseA.id, assignment.id, attempt.id, (await prisma.assessmentQuestion.findFirstOrThrow({ where: { assessmentId: assignment.id } })).id, { answer: "private submission", markedForReview: false });
+  await assessments.submitAttempt(studentA.id, courseA.id, assignment.id, attempt.id);
+  await assert.rejects(assessments.getAttempt(studentB.id, courseA.id, assignment.id, attempt.id), (error: unknown) => error instanceof PrismaAssessmentError && error.status === 404);
+
+  assert.equal(await prisma.enrollment.count({ where: { tenantId: orgB.id, courseId: courseA.id } }), 0);
+  assert.equal(await prisma.assessmentAttempt.count({ where: { tenantId: orgB.id, assessmentId: assignment.id } }), 0);
+  assert.equal(lessonA.tenantId, orgA.id);
+});
+
+test("batches scope their roster and course assignments to one education organization", async () => {
+  const ownerA = await createUser("Batch Tenant A Admin");
+  const ownerB = await createUser("Batch Tenant B Admin");
+  const studentA = await createUser("Batch Tenant A Student");
+  const studentB = await createUser("Batch Tenant B Student");
+  const instructorA = await createUser("Batch Tenant A Instructor");
+  const orgA = await createOrganization(ownerA.id, ["ORGANIZATION_ADMIN"]);
+  const orgB = await createOrganization(ownerB.id, ["ORGANIZATION_ADMIN"]);
+  await addMember(orgA.id, studentA.id, ["STUDENT"]);
+  await addMember(orgB.id, studentB.id, ["STUDENT"]);
+  await addMember(orgA.id, instructorA.id, ["INSTRUCTOR"]);
+  await addMember(orgB.id, instructorA.id, ["INSTRUCTOR"]);
+
+  const courseA = await courseService.createCourse(ownerA.id, orgA.id, { title: "Batch A Course", slug: `batch-a-${randomUUID()}`, shortDescription: "A", description: "A", category: "Test", difficulty: "beginner" }, `req-${runId}`);
+  const unassignedCourseA = await courseService.createCourse(ownerA.id, orgA.id, { title: "Unassigned A Course", slug: `unassigned-a-${randomUUID()}`, shortDescription: "A", description: "A", category: "Test", difficulty: "beginner" }, `req-${runId}`);
+  const courseB = await courseService.createCourse(ownerB.id, orgB.id, { title: "Batch B Course", slug: `batch-b-${randomUUID()}`, shortDescription: "B", description: "B", category: "Test", difficulty: "beginner" }, `req-${runId}`);
+  courseIds.add(courseA.id);
+  courseIds.add(unassignedCourseA.id);
+  courseIds.add(courseB.id);
+  const batches = new PrismaBatchService(prisma);
+  const batch = await batches.create(ownerA.id, orgA.id, { name: "Spring Cohort", code: `SPR-${randomUUID().slice(0, 8)}` }, `req-${runId}`);
+  const assignedCourse = await batches.assignCourse(ownerA.id, orgA.id, batch.id, courseA.id, `req-${runId}`);
+  assert.equal(assignedCourse.tenantId, orgA.id);
+  await batches.assignMember(ownerA.id, orgA.id, batch.id, studentA.id, "STUDENT", `req-${runId}`);
+  await batches.assignMember(ownerA.id, orgA.id, batch.id, instructorA.id, "INSTRUCTOR", `req-${runId}`);
+  await prisma.lesson.create({ data: { tenantId: orgA.id, courseId: courseA.id, title: "Batch lesson", contentType: "text", content: "Lesson", position: 1, status: "draft" } });
+  await courseService.publishCourse(ownerA.id, courseA.id, `req-${runId}`);
+  assert.equal(await prisma.enrollment.count({ where: { tenantId: orgA.id, courseId: courseA.id, studentId: studentA.id, status: "active" } }), 1);
+  assert.equal((await courseService.getManagedCourse(instructorA.id, courseA.id)).course.id, courseA.id);
+  await assert.rejects(courseService.getManagedCourse(instructorA.id, unassignedCourseA.id), (error: unknown) => error instanceof PrismaCourseError && error.status === 403);
+  await assert.rejects(courseService.getManagedCourse(instructorA.id, courseB.id), (error: unknown) => error instanceof PrismaCourseError && error.status === 403);
+  assert.equal((await batches.list(instructorA.id, orgA.id)).length, 1);
+  assert.equal((await batches.list(studentA.id, orgA.id)).length, 1);
+  assert.deepEqual((await batches.list(studentA.id, orgA.id))[0]?.memberships.map((member) => member.userId), [studentA.id]);
+  const studentBatches = await batches.listMine(studentA.id);
+  assert.equal(studentBatches.length, 1);
+  assert.equal(studentBatches[0]?.roster.length, 0);
+  const instructorBatches = await batches.listMine(instructorA.id);
+  assert.equal(instructorBatches.length, 1);
+  assert.deepEqual(instructorBatches[0]?.roster.map((student) => student.id), [studentA.id]);
+  assert.equal((await courseService.getPublishedCourse(studentA.id, courseA.id)).enrollment?.status, "active");
+
+  await assert.rejects(batches.assignCourse(ownerA.id, orgA.id, batch.id, courseB.id, `req-${runId}`), (error: unknown) => error instanceof PrismaBatchError && error.status === 404);
+  await assert.rejects(batches.assignMember(ownerA.id, orgA.id, batch.id, studentB.id, "STUDENT", `req-${runId}`), (error: unknown) => error instanceof PrismaBatchError && error.status === 404);
+  await assert.rejects(batches.assignCourse(ownerB.id, orgB.id, batch.id, courseA.id, `req-${runId}`), (error: unknown) => error instanceof PrismaBatchError && error.status === 404);
+  await assert.rejects(batches.assignMember(ownerB.id, orgB.id, batch.id, studentA.id, "STUDENT", `req-${runId}`), (error: unknown) => error instanceof PrismaBatchError && error.status === 404);
+  const rows = await batches.list(ownerA.id, orgA.id);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.memberships.length, 2);
+  assert.equal(rows[0]?.courses.length, 1);
+  assert.equal((await batches.list(ownerB.id, orgB.id)).length, 0);
+  await batches.removeMember(ownerA.id, orgA.id, batch.id, studentA.id, `req-${runId}`);
+  assert.equal(await prisma.enrollment.count({ where: { tenantId: orgA.id, courseId: courseA.id, studentId: studentA.id } }), 1);
+  await batches.removeMember(ownerA.id, orgA.id, batch.id, instructorA.id, `req-${runId}`);
+  await assert.rejects(courseService.getManagedCourse(instructorA.id, courseA.id), (error: unknown) => error instanceof PrismaCourseError && error.status === 403);
 });
 
 test("video progress enforces heartbeat limits and 90 percent completion once", async () => {

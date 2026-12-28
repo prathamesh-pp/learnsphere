@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { acceptInviteWithPasswordSchema, adminCreateOrganizationSchema, adminInviteSchema, adminUserStatusSchema, loginSchema, onboardingDecisionSchema, onboardingSubmitSchema, recoveryInitiationSchema, recoveryResetSchema, registrationSchema, totpDisableSchema, totpVerifySchema, updateProfileSchema } from "../validators/auth.validators.js";
+import { acceptInviteWithPasswordSchema, adminCreateOrganizationSchema, adminInviteSchema, adminOrganizationStatusSchema, adminUserStatusSchema, loginSchema, onboardingDecisionSchema, onboardingSubmitSchema, recoveryInitiationSchema, recoveryResetSchema, registrationSchema, totpDisableSchema, totpVerifySchema, updateProfileSchema } from "../validators/auth.validators.js";
 import { createOrganizationSchema, invitationSchema, acceptInvitationSchema, memberRolesSchema, memberQuerySchema, updateOrganizationSchema } from "../validators/organization.validators.js";
 import { createCourseSchema, updateCourseSchema, createLessonSchema, lessonSchema, sectionSchema, updateSectionSchema, sectionOrderSchema, lessonMoveSchema, lessonOrderSchema, videoProgressSchema, discoveryQuerySchema, cursorQuerySchema, marketplaceQuerySchema } from "../validators/course.validators.js";
 import { uploadGrantSchema } from "../validators/media.validators.js";
@@ -8,6 +8,9 @@ import { certificateIssueSchema, certificateRevocationSchema, certificateSetting
 import { cartItemSchema, checkoutOrderSchema, checkoutVerifySchema, couponCreateSchema, couponQuoteSchema, couponStatusSchema, pendingOrderReservationReleaseSchema, refundRequestSchema } from "../validators/payment.validators.js";
 import { commentSchema, communitySchema, connectionResponseSchema, conversationSchema, membershipResponseSchema, messageSchema, notificationPreferencesSchema, postSchema, profileSchema, reportSchema } from "../validators/community.validators.js";
 import { applicationNoteSchema, applicationSchema, applicationStatusSchema, careerProfileSchema, companyProfileSchema, interviewSchema, interviewUpdateSchema, jobListingSchema, listingActionSchema, listingSearchSchema, moderationSchema } from "../modules/jobs/jobs.validators.js";
+import { assignBatchMemberSchema, createBatchSchema } from "../validators/batch.validators.js";
+import { supportReplySchema, supportTicketQuerySchema, supportTicketSchema, supportUpdateSchema } from "../validators/support.validators.js";
+import { assignSubscriptionSchema, planSchema, subscriptionStatusSchema } from "../validators/subscription.validators.js";
 
 type RouteDoc = {
   method: string;
@@ -32,10 +35,10 @@ const routes: RouteDoc[] = [];
 const add = (method: string, path: string, summary: string, tag: string, options: Omit<RouteDoc, "method" | "path" | "summary" | "tag"> = {}) => routes.push({ method, path, summary, tag, ...options });
 
 // Authentication routes are mounted below /api/v1/auth.
-add("post", "/auth/register", "Register an account", "Authentication", { auth: false, body: "Registration", success: 202, rateLimit: "3 requests per 60 minutes per source IP, in this process." });
-add("post", "/auth/login", "Create a session", "Authentication", { auth: false, body: "Login", success: 200, rateLimit: "10 requests per 15 minutes per source IP, in this process.", description: "Email and password are sufficient when MFA is disabled. Enabled MFA accounts receive an MFA_REQUIRED challenge. Platform administrators must enable MFA before sign-in; organization administrators can sign in to configure MFA, while privileged organization actions remain MFA-gated. MFA code and recovery code are mutually exclusive." });
-add("post", "/auth/recovery", "Request account recovery", "Authentication", { auth: false, body: "RecoveryRequest", success: 202, rateLimit: "3 requests per 60 minutes per source IP, in this process.", description: "Always returns a generic 202 response to prevent account enumeration; sends a reset link via Resend when configured." });
-add("post", "/auth/recovery/confirm", "Reset password using a recovery token", "Authentication", { auth: false, body: "RecoveryConfirm", success: 200, rateLimit: "3 requests per 60 minutes per source IP, in this process." });
+add("post", "/auth/register", "Register an account", "Authentication", { auth: false, body: "Registration", success: 202, rateLimit: "3 requests per 60 minutes per source IP, shared through PostgreSQL." });
+add("post", "/auth/login", "Create a session", "Authentication", { auth: false, body: "Login", success: 200, rateLimit: "10 requests per 15 minutes per source IP, shared through PostgreSQL.", description: "Email and password are sufficient when MFA is disabled. Enabled MFA accounts receive an MFA_REQUIRED challenge. Platform administrators must enable MFA before sign-in; organization administrators can sign in to configure MFA, while privileged organization actions remain MFA-gated. MFA code and recovery code are mutually exclusive." });
+add("post", "/auth/recovery", "Request account recovery", "Authentication", { auth: false, body: "RecoveryRequest", success: 202, rateLimit: "3 requests per 60 minutes per source IP, shared through PostgreSQL.", description: "Always returns a generic 202 response to prevent account enumeration; sends a reset link via Resend when configured." });
+add("post", "/auth/recovery/confirm", "Reset password using a recovery token", "Authentication", { auth: false, body: "RecoveryConfirm", success: 200, rateLimit: "3 requests per 60 minutes per source IP, shared through PostgreSQL." });
 add("get", "/auth/csrf", "Get the current CSRF token", "Authentication", { success: 200 });
 add("get", "/auth/me", "Get the current user", "Authentication", { success: 200 });
 add("patch", "/auth/me", "Update current user display name", "Authentication", { body: "UpdateProfile", success: 200 });
@@ -53,6 +56,8 @@ add("get", "/admin/overview", "Get platform admin overview metrics", "Organizati
 add("get", "/admin/users", "List platform users", "Organizations", { permission: "users.manage" });
 add("patch", "/admin/users/{userId}/status", "Suspend or reactivate a user", "Organizations", { permission: "users.manage", mfa: "Requires recent privileged MFA.", body: "AdminUserStatus" });
 add("get", "/admin/organizations", "List organizations", "Organizations", { permission: "users.manage" });
+add("get", "/admin/organizations/{organizationId}", "Inspect an organization and its membership", "Organizations", { permission: "users.manage" });
+add("patch", "/admin/organizations/{organizationId}/status", "Suspend or reactivate an organization", "Organizations", { permission: "users.manage", mfa: "Requires recent privileged MFA.", body: "AdminOrganizationStatus" });
 add("post", "/admin/organizations", "Create organization and optionally invite initial admin", "Organizations", { permission: "users.manage", mfa: "Requires recent privileged MFA.", body: "AdminCreateOrganization", success: 201 });
 add("get", "/admin/invitations", "List organization invitations", "Organizations", { permission: "users.manage" });
 add("post", "/admin/invitations", "Create an organization invitation", "Organizations", { permission: "users.manage", mfa: "Requires recent privileged MFA.", body: "AdminInvite", success: 201 });
@@ -60,6 +65,19 @@ add("delete", "/admin/invitations/{invitationId}", "Revoke a pending invitation"
 add("get", "/admin/audit-logs", "List recent audit events", "Organizations", { permission: "users.manage" });
 add("get", "/admin/courses", "List platform courses", "Organizations", { permission: "users.manage" });
 add("get", "/admin/commerce", "Get platform commerce summary", "Organizations", { permission: "users.manage" });
+add("get", "/admin/plans", "List subscription plans", "Subscriptions", { permission: "users.manage" });
+add("post", "/admin/plans", "Create a subscription plan", "Subscriptions", { permission: "users.manage", mfa: "Requires recent privileged MFA.", body: "SubscriptionPlan", success: 201 });
+add("patch", "/admin/plans/{planId}", "Update a subscription plan", "Subscriptions", { permission: "users.manage", mfa: "Requires recent privileged MFA.", body: "SubscriptionPlan" });
+add("get", "/admin/subscriptions", "List organization subscriptions", "Subscriptions", { permission: "users.manage" });
+add("post", "/admin/subscriptions", "Assign a plan to an organization", "Subscriptions", { permission: "users.manage", mfa: "Requires recent privileged MFA.", body: "AssignSubscription", success: 201 });
+add("patch", "/admin/subscriptions/{subscriptionId}/status", "Change an organization subscription status", "Subscriptions", { permission: "users.manage", mfa: "Requires recent privileged MFA.", body: "SubscriptionStatus" });
+add("get", "/organizations/{organizationId}/subscription", "Read organization plan and entitlement usage", "Subscriptions", { permission: "organization.read" });
+
+add("get", "/support/tickets", "Search and paginate support tickets visible to the current user", "Support", { query: "SupportTicketQuery" });
+add("post", "/support/tickets", "Create a support ticket", "Support", { body: "SupportTicket", success: 201 });
+add("get", "/support/tickets/{ticketId}", "Read a support ticket conversation", "Support");
+add("post", "/support/tickets/{ticketId}/replies", "Reply to a support ticket", "Support", { body: "SupportReply", success: 201 });
+add("patch", "/support/tickets/{ticketId}", "Update support status, priority, or assignment", "Support", { permission: "users.manage", mfa: "Requires recent privileged MFA.", body: "SupportTicketUpdate" });
 
 // Organization and membership routes are session-authenticated. Tenant permission checks are server-side.
 add("get", "/onboarding/requests", "List my onboarding requests", "Organizations");
@@ -72,9 +90,16 @@ add("post", "/organization-invitations/accept", "Accept an organization invitati
 add("get", "/organizations/{organizationId}", "Get an organization", "Organizations", { permission: "organization.read" });
 add("patch", "/organizations/{organizationId}", "Update an organization", "Organizations", { permission: "organization.manage", body: "UpdateOrganization" });
 add("post", "/organizations/{organizationId}/invitations", "Invite a member", "Organizations", { permission: "member.invite", body: "CreateInvitation", success: 201 });
-add("get", "/organizations/{organizationId}/members", "List organization members", "Organizations", { permission: "organization.read", query: "MemberQuery", description: "Cursor pagination ordered by membership ID. Response data contains items, nextCursor, and hasMore." });
+add("get", "/organizations/{organizationId}/members", "List organization members", "Organizations", { permission: "organization.members.read", query: "MemberQuery", description: "Cursor pagination ordered by membership ID. Response data contains items, nextCursor, and hasMore." });
 add("patch", "/organizations/{organizationId}/members/{userId}", "Change member roles", "Organizations", { permission: "member.manage", body: "MemberRoles" });
 add("delete", "/organizations/{organizationId}/members/{userId}", "Remove a member", "Organizations", { permission: "member.manage", success: 204 });
+add("get", "/organizations/{organizationId}/batches", "List organization batches and assigned courses and members", "Organizations", { permission: "batch.read" });
+  add("get", "/batches/mine", "List the authenticated user's batches, assigned courses, and permitted roster", "Courses");
+add("post", "/organizations/{organizationId}/batches", "Create an organization batch", "Organizations", { permission: "batch.manage", body: "CreateBatch", success: 201 });
+add("put", "/organizations/{organizationId}/batches/{batchId}/courses/{courseId}", "Assign an organization course to a batch", "Organizations", { permission: "batch.manage", success: 201 });
+add("delete", "/organizations/{organizationId}/batches/{batchId}/courses/{courseId}", "Remove a course from a batch", "Organizations", { permission: "batch.manage" });
+add("put", "/organizations/{organizationId}/batches/{batchId}/members/{userId}", "Assign an organization student or instructor to a batch", "Organizations", { permission: "batch.manage", body: "BatchMemberRole", success: 201 });
+add("delete", "/organizations/{organizationId}/batches/{batchId}/members/{userId}", "Remove a member from a batch", "Organizations", { permission: "batch.manage" });
 
 // Course, curriculum, enrollment, progress, and media routes use the authenticated router.
 add("post", "/organizations/{organizationId}/courses", "Create a course", "Courses", { permission: "course.create", body: "CreateCourse", success: 201 });
@@ -144,8 +169,8 @@ add("get", "/instructor/courses/{courseId}/completions/eligible", "List eligible
 add("post", "/instructor/courses/{courseId}/certificates/issue", "Issue an eligible certificate", "Certificates", { permission: "course.manage", body: "CertificateIssue", success: 201 });
 add("post", "/instructor/courses/{courseId}/completions/{studentId}/approve", "Approve course completion", "Certificates", { permission: "course.manage" });
 add("post", "/instructor/courses/{courseId}/certificates/{certificateId}/revoke", "Revoke a course certificate", "Certificates", { permission: "course.manage", body: "CertificateRevocation" });
-add("get", "/organizations/{organizationId}/certificates", "List organization certificates", "Certificates", { permission: "organization.read" });
-add("get", "/organizations/{organizationId}/certificate-history", "List certificate audit history", "Certificates", { permission: "organization.read" });
+add("get", "/organizations/{organizationId}/certificates", "List organization certificates", "Certificates", { permission: "organization.certificates.read" });
+add("get", "/organizations/{organizationId}/certificate-history", "List certificate audit history", "Certificates", { permission: "organization.certificates.read" });
 add("put", "/organizations/{organizationId}/certificate-settings", "Update certificate issuer display", "Certificates", { permission: "organization.manage", body: "CertificateSettings" });
 
 add("get", "/social/profile", "Read my professional profile", "Community");
@@ -174,6 +199,29 @@ add("get", "/organizations/{organizationId}/recruitment/jobs", "List organizatio
 add("get", "/organizations/{organizationId}/recruitment/jobs/{jobId}/applications", "List applications for an organization listing", "Jobs", { permission: "applications.read" }); add("patch", "/organizations/{organizationId}/recruitment/applications/{applicationId}/status", "Advance an application through the hiring pipeline", "Jobs", { permission: "applications.manage", body: "ApplicationStatus" }); add("get", "/organizations/{organizationId}/recruitment/applications/{applicationId}/notes", "Read private recruiter notes", "Jobs", { permission: "applications.read" }); add("post", "/organizations/{organizationId}/recruitment/applications/{applicationId}/notes", "Add a private recruiter note", "Jobs", { permission: "applications.manage", body: "ApplicationNote", success: 201 });
 add("get", "/organizations/{organizationId}/recruitment/interviews", "List organization interviews", "Jobs", { permission: "interviews.manage" }); add("post", "/organizations/{organizationId}/recruitment/applications/{applicationId}/interviews", "Schedule an interview", "Jobs", { permission: "interviews.manage", body: "JobInterview", success: 201 }); add("patch", "/organizations/{organizationId}/recruitment/interviews/{interviewId}", "Reschedule or update an interview", "Jobs", { permission: "interviews.manage", body: "JobInterviewUpdate" });
 add("get", "/admin/jobs/pending", "List listings awaiting platform moderation", "Jobs moderation", { permission: "jobs.listing.moderate" }); add("post", "/admin/jobs/{jobId}/moderation", "Approve or reject a listing", "Jobs moderation", { permission: "jobs.listing.moderate", body: "JobModeration" });
+
+// Institute placement management routes (organization-scoped).
+add("get", "/organizations/{organizationId}/placement/overview", "Get institute placement overview", "Jobs", { permission: "placement.read" });
+add("get", "/organizations/{organizationId}/placement/companies", "List and search institute partner companies", "Jobs", { permission: "placement.read" });
+add("post", "/organizations/{organizationId}/placement/companies", "Create an institute-owned partner company profile", "Jobs", { permission: "placement.manage", success: 201 });
+add("patch", "/organizations/{organizationId}/placement/companies/{linkId}", "Update institute partner company details", "Jobs", { permission: "placement.manage" });
+add("get", "/organizations/{organizationId}/placement/vacancies", "List institute placement vacancies", "Jobs", { permission: "placement.read" });
+add("post", "/organizations/{organizationId}/placement/vacancies", "Create an institute placement vacancy", "Jobs", { permission: "placement.manage", success: 201 });
+add("post", "/organizations/{organizationId}/placement/vacancies/{listingId}/{action}", "Publish, close, or archive a placement vacancy", "Jobs", { permission: "placement.manage" });
+add("get", "/organizations/{organizationId}/placement/drives", "List institute placement drives", "Jobs", { permission: "placement.read" });
+add("post", "/organizations/{organizationId}/placement/drives", "Create an institute placement drive", "Jobs", { permission: "placement.manage", success: 201 });
+add("patch", "/organizations/{organizationId}/placement/drives/{driveId}/status", "Update placement drive status", "Jobs", { permission: "placement.manage" });
+add("get", "/organizations/{organizationId}/placement/students", "List institute students and academic profiles", "Jobs", { permission: "placement.applications.read" });
+add("get", "/organizations/{organizationId}/placement/applications", "List placement applications", "Jobs", { permission: "placement.applications.read" });
+add("patch", "/organizations/{organizationId}/placement/applications/{applicationId}/status", "Update placement application status", "Jobs", { permission: "placement.applications.manage", body: "ApplicationStatus" });
+add("put", "/organizations/{organizationId}/placement/applications/{applicationId}/outcome", "Record placement outcome and package", "Jobs", { permission: "placement.applications.manage" });
+add("get", "/organizations/{organizationId}/placement/interviews", "List placement interviews", "Jobs", { permission: "placement.interviews.manage" });
+add("post", "/organizations/{organizationId}/placement/applications/{applicationId}/interviews", "Schedule a placement interview", "Jobs", { permission: "placement.interviews.manage", body: "JobInterview", success: 201 });
+add("patch", "/organizations/{organizationId}/placement/interviews/{interviewId}", "Update a placement interview", "Jobs", { permission: "placement.interviews.manage", body: "JobInterviewUpdate" });
+add("get", "/organizations/{organizationId}/placement/report", "Get institute placement report", "Jobs", { permission: "placement.reports.read" });
+add("get", "/organizations/{organizationId}/placement/opportunities", "List published institute placement opportunities for a student", "Jobs");
+add("get", "/organizations/{organizationId}/placement/applications/me", "List student placement applications", "Jobs");
+add("put", "/organizations/{organizationId}/placement/profile", "Save student academic placement profile", "Jobs");
 
 // Assessment routes are scoped to organization courses and enrolled learners.
 add("get", "/instructor/courses/{courseId}/assessments", "List course assessments", "Assessments", { permission: "course.manage" });
@@ -213,12 +261,22 @@ const zodSchemas: Record<string, z.ZodType> = {
   AdminCreateOrganization: adminCreateOrganizationSchema,
   AdminInvite: adminInviteSchema,
   AdminUserStatus: adminUserStatusSchema,
+  AdminOrganizationStatus: adminOrganizationStatusSchema,
+  SubscriptionPlan: planSchema,
+  AssignSubscription: assignSubscriptionSchema,
+  SubscriptionStatus: subscriptionStatusSchema,
+  SupportTicket: supportTicketSchema,
+  SupportTicketQuery: supportTicketQuerySchema,
+  SupportReply: supportReplySchema,
+  SupportTicketUpdate: supportUpdateSchema,
   OnboardingSubmit: onboardingSubmitSchema,
   OnboardingDecision: onboardingDecisionSchema,
   CreateOrganization: createOrganizationSchema,
   CreateInvitation: invitationSchema,
   AcceptInvitation: acceptInvitationSchema,
   MemberRoles: memberRolesSchema,
+  CreateBatch: createBatchSchema,
+  BatchMemberRole: assignBatchMemberSchema,
   MemberQuery: memberQuerySchema,
   UpdateOrganization: updateOrganizationSchema,
   CreateCourse: createCourseSchema,

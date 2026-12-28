@@ -1,8 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { Prisma, type InvitationStatus, type OrganizationRole, type PrismaClient } from "@prisma/client";
+import { ASSIGNABLE_ORGANIZATION_ROLES } from "@lms/shared";
 import type { EmailProvider } from "./email.service.js";
 import { hashPassword } from "./password.service.js";
 import { sha256 } from "../security/auth-crypto.js";
+import { PrismaSubscriptionError } from "./prisma-subscription.service.js";
 
 const INVITATION_TTL_DAYS = 7;
 
@@ -14,11 +16,11 @@ export class PrismaAdminUsersError extends Error {
 }
 
 export class PrismaAdminUsersService {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(private readonly prisma: PrismaClient, private readonly assertEntitlement?: (tx: Prisma.TransactionClient, tenantId: string, kind: "STUDENT" | "INSTRUCTOR") => Promise<void>) {}
 
   async overview() {
     const now = new Date();
-    const [totalUsers, suspendedUsers, instructors, recruiters, organizations, pendingInvitations, recentAuditEvents] = await Promise.all([
+    const [totalUsers, suspendedUsers, instructors, recruiters, organizations, suspendedOrganizations, students, coordinators, organizationAdmins, platformAdmins, pendingInvitations, recentAuditEvents] = await Promise.all([
       this.prisma.user.count(),
       this.prisma.user.count({ where: { status: "suspended" } }),
       this.prisma.organizationMembership.count({
@@ -31,6 +33,11 @@ export class PrismaAdminUsersService {
         },
       }),
       this.prisma.organization.count({ where: { status: "active" } }),
+      this.prisma.organization.count({ where: { status: "suspended" } }),
+      this.prisma.organizationMembership.count({ where: { status: "active", roleBindings: { some: { role: "STUDENT" } } } }),
+      this.prisma.organizationMembership.count({ where: { status: "active", roleBindings: { some: { role: "PLACEMENT_COORDINATOR" } } } }),
+      this.prisma.organizationMembership.count({ where: { status: "active", roleBindings: { some: { role: "ORGANIZATION_ADMIN" } } } }),
+      this.prisma.platformGrant.count({ where: { roleKey: "PLATFORM_ADMIN", revokedAt: null, startsAt: { lte: now }, expiresAt: { gt: now } } }),
       this.prisma.organizationInvitation.count({ where: { status: "pending", expiresAt: { gt: now } } }),
       this.prisma.auditEvent.count({ where: { occurredAt: { gte: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000) } } }),
     ]);
@@ -40,13 +47,16 @@ export class PrismaAdminUsersService {
       instructors,
       recruiters,
       organizations,
+      suspendedOrganizations,
+      roleDistribution: { students, instructors, organizationAdmins, placementCoordinators: coordinators, platformAdmins, legacyRecruiters: recruiters },
       pendingInvitations,
       recentAuditEvents,
     };
   }
 
-  async listUsers(filters: { role?: string; status?: "active" | "suspended"; search?: string; limit?: number } = {}) {
+  async listUsers(filters: { role?: string; status?: "active" | "suspended"; search?: string; limit?: number; page?: number } = {}) {
     const take = Math.min(Math.max(filters.limit ?? 50, 1), 100);
+    const skip = (Math.min(Math.max(filters.page ?? 1, 1), 1000) - 1) * take;
     const search = filters.search?.trim();
     const roleFilter = filters.role?.trim().toUpperCase();
 
@@ -121,6 +131,7 @@ export class PrismaAdminUsersService {
       },
       orderBy: { createdAt: "desc" },
       take,
+      skip,
     });
 
     return users.map((u) => ({
@@ -180,11 +191,15 @@ export class PrismaAdminUsersService {
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
-  async listOrganizations(limit = 100) {
+  async listOrganizations(limit = 100, filters: { search?: string; status?: "active" | "suspended"; page?: number } = {}) {
+    const take = Math.min(Math.max(limit, 1), 100);
+    const search = filters.search?.trim();
     const orgs = await this.prisma.organization.findMany({
+      where: { ...(filters.status ? { status: filters.status } : {}), ...(search ? { OR: [{ name: { contains: search, mode: "insensitive" } }, { slug: { contains: search, mode: "insensitive" } }] } : {}) },
       include: { _count: { select: { memberships: { where: { status: "active" } } } } },
       orderBy: { createdAt: "desc" },
-      take: Math.min(Math.max(limit, 1), 100),
+      take,
+      skip: (Math.min(Math.max(filters.page ?? 1, 1), 1000) - 1) * take,
     });
     return orgs.map((o) => ({
       id: o.id,
@@ -197,6 +212,24 @@ export class PrismaAdminUsersService {
     }));
   }
 
+  async updateOrganizationStatus(actorId: string, organizationId: string, status: "active" | "suspended", requestId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const org = await tx.organization.findUnique({ where: { id: organizationId }, select: { id: true, status: true, name: true } });
+      if (!org) throw new PrismaAdminUsersError(404, "NOT_FOUND");
+      if (org.status === status) return org;
+      const updated = await tx.organization.update({ where: { id: organizationId }, data: { status, authorizationVersion: { increment: 1 } }, select: { id: true, name: true, status: true } });
+      await tx.auditEvent.create({ data: { tenantId: organizationId, actorId, action: status === "suspended" ? "admin.organization.suspended" : "admin.organization.reactivated", resourceType: "organization", resourceId: organizationId, requestId, metadata: { previousStatus: org.status, status } } });
+      return updated;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
+  async organizationDetail(organizationId: string) {
+    const org = await this.prisma.organization.findUnique({ where: { id: organizationId }, include: { _count: { select: { memberships: { where: { status: "active" } } } } } });
+    if (!org) throw new PrismaAdminUsersError(404, "NOT_FOUND");
+    const members = await this.prisma.organizationMembership.findMany({ where: { tenantId: organizationId }, include: { user: { select: { id: true, displayName: true, emailNormalized: true, status: true } }, roleBindings: { select: { role: true } } }, orderBy: { joinedAt: "desc" }, take: 100 });
+    return { organization: { id: org.id, name: org.name, slug: org.slug, kind: org.kind, status: org.status, settings: org.settings, createdAt: org.createdAt, activeMembers: org._count.memberships }, members: members.map((m) => ({ id: m.id, user: m.user, status: m.status, roles: m.roleBindings.map((r) => r.role), joinedAt: m.joinedAt })) };
+  }
+
   async createOrganization(
     actorId: string,
     input: { name: string; slug: string; kind: "company" | "institution" | "program"; adminEmail?: string },
@@ -205,6 +238,9 @@ export class PrismaAdminUsersService {
     webOrigin: string,
     nodeEnv: string,
   ) {
+    if (input.kind === "company" && input.adminEmail) {
+      throw new PrismaAdminUsersError(422, "COMPANY_ACCOUNTS_DISABLED", "External companies do not receive LearnSphere accounts.");
+    }
     const slug = input.slug.trim().toLowerCase();
     const existing = await this.prisma.organization.findUnique({ where: { slug }, select: { id: true } });
     if (existing) throw new PrismaAdminUsersError(409, "ORGANIZATION_EXISTS", "An organization with this slug already exists.");
@@ -236,7 +272,7 @@ export class PrismaAdminUsersService {
 
     let adminInvitation: Awaited<ReturnType<PrismaAdminUsersService["createInvitation"]>> | null = null;
     if (input.adminEmail) {
-      const role: OrganizationRole = input.kind === "company" ? "COMPANY_ADMIN" : "ORGANIZATION_ADMIN";
+      const role: OrganizationRole = "ORGANIZATION_ADMIN";
       adminInvitation = await this.createInvitation(
         actorId,
         { organizationId: organization.id, email: input.adminEmail, roles: [role] },
@@ -269,11 +305,18 @@ export class PrismaAdminUsersService {
   ) {
     const emailNormalized = input.email.trim().toLowerCase();
     const roles = [...new Set(input.roles)];
+    if (!roles.length || roles.some((role) => !(ASSIGNABLE_ORGANIZATION_ROLES as readonly string[]).includes(role))) {
+      throw new PrismaAdminUsersError(422, "ROLE_NOT_ASSIGNABLE", "This role cannot be assigned in LearnSphere.");
+    }
     const organization = await this.prisma.organization.findFirst({
       where: { id: input.organizationId, status: "active" },
-      select: { id: true, name: true },
+      select: { id: true, name: true, kind: true },
     });
     if (!organization) throw new PrismaAdminUsersError(404, "ORGANIZATION_NOT_FOUND", "Organization not found.");
+    if (organization.kind === "company") throw new PrismaAdminUsersError(422, "COMPANY_ACCOUNTS_DISABLED", "External companies do not receive LearnSphere accounts.");
+    if (organization.kind !== "institution" && roles.includes("PLACEMENT_COORDINATOR")) {
+      throw new PrismaAdminUsersError(422, "PLACEMENT_COORDINATOR_REQUIRES_INSTITUTION", "Placement Coordinators must belong to an institute.");
+    }
 
     const existingPending = await this.prisma.organizationInvitation.findFirst({
       where: {
@@ -292,6 +335,13 @@ export class PrismaAdminUsersService {
     const expiresAt = new Date(Date.now() + INVITATION_TTL_DAYS * 24 * 60 * 60 * 1000);
 
     const invitation = await this.prisma.$transaction(async (tx) => {
+      try {
+        if (this.assertEntitlement && roles.includes("STUDENT")) await this.assertEntitlement(tx, organization.id, "STUDENT");
+        if (this.assertEntitlement && roles.includes("INSTRUCTOR")) await this.assertEntitlement(tx, organization.id, "INSTRUCTOR");
+      } catch (error) {
+        if (error instanceof PrismaSubscriptionError) throw new PrismaAdminUsersError(409, error.code);
+        throw error;
+      }
       const created = await tx.organizationInvitation.create({
         data: {
           tenantId: organization.id,
@@ -476,7 +526,7 @@ export class PrismaAdminUsersService {
     const invite = await this.prisma.organizationInvitation.findUnique({
       where: { tokenHash: sha256(token) },
       include: {
-        organization: { select: { name: true, kind: true } },
+        organization: { select: { name: true, kind: true, status: true } },
         roleBindings: { select: { role: true } },
       },
     });
@@ -486,6 +536,8 @@ export class PrismaAdminUsersService {
     if (invite.status === "expired" || invite.expiresAt <= new Date()) {
       throw new PrismaAdminUsersError(410, "INVITATION_EXPIRED", "This invitation has expired. Ask your administrator for a new invitation.");
     }
+    if (invite.organization.kind === "company") throw new PrismaAdminUsersError(410, "COMPANY_ACCOUNTS_DISABLED", "External companies do not receive LearnSphere accounts.");
+    if (invite.organization.status !== "active") throw new PrismaAdminUsersError(410, "INVITATION_ORGANIZATION_UNAVAILABLE", "This organization is not accepting invitations.");
     const existingUser = await this.prisma.user.findUnique({
       where: { emailNormalized: invite.emailNormalized },
       select: { id: true, status: true },
@@ -514,7 +566,7 @@ export class PrismaAdminUsersService {
       const invite = await tx.organizationInvitation.findUnique({
         where: { tokenHash },
         include: {
-          organization: { select: { id: true, name: true } },
+          organization: { select: { id: true, name: true, kind: true, status: true } },
           roleBindings: { select: { role: true } },
         },
       });
@@ -526,6 +578,15 @@ export class PrismaAdminUsersService {
           await tx.organizationInvitation.update({ where: { id: invite.id }, data: { status: "expired" } });
         }
         throw new PrismaAdminUsersError(410, "INVITATION_EXPIRED", "This invitation has expired.");
+      }
+      if (invite.organization.kind === "company") throw new PrismaAdminUsersError(410, "COMPANY_ACCOUNTS_DISABLED", "External companies do not receive LearnSphere accounts.");
+      if (invite.organization.status !== "active") throw new PrismaAdminUsersError(410, "INVITATION_ORGANIZATION_UNAVAILABLE", "This organization is not accepting invitations.");
+      const roles = invite.roleBindings.map((r) => r.role);
+      if (!roles.length || roles.some((role) => !(ASSIGNABLE_ORGANIZATION_ROLES as readonly string[]).includes(role))) {
+        throw new PrismaAdminUsersError(422, "ROLE_NOT_ASSIGNABLE", "This invitation contains a role that is no longer assignable.");
+      }
+      if (roles.includes("PLACEMENT_COORDINATOR") && invite.organization.kind !== "institution") {
+        throw new PrismaAdminUsersError(422, "PLACEMENT_COORDINATOR_REQUIRES_INSTITUTION", "Placement Coordinators must belong to an institute.");
       }
 
       const claimed = await tx.organizationInvitation.updateMany({
@@ -568,7 +629,11 @@ export class PrismaAdminUsersService {
         data: { acceptedBy: user.id },
       });
 
-      const roles = invite.roleBindings.map((r) => r.role);
+      const priorMembership = this.assertEntitlement ? await tx.organizationMembership.findUnique({ where: { tenantId_userId: { tenantId: invite.tenantId, userId: user.id } }, include: { roleBindings: { select: { role: true } } } }) : null;
+      try {
+        if (this.assertEntitlement && roles.includes("STUDENT") && !priorMembership?.roleBindings.some((r) => r.role === "STUDENT")) await this.assertEntitlement(tx, invite.tenantId, "STUDENT");
+        if (this.assertEntitlement && roles.includes("INSTRUCTOR") && !priorMembership?.roleBindings.some((r) => r.role === "INSTRUCTOR")) await this.assertEntitlement(tx, invite.tenantId, "INSTRUCTOR");
+      } catch (error) { if (error instanceof PrismaSubscriptionError) throw new PrismaAdminUsersError(409, error.code); throw error; }
       const membership = await tx.organizationMembership.upsert({
         where: { tenantId_userId: { tenantId: invite.tenantId, userId: user.id } },
         create: {

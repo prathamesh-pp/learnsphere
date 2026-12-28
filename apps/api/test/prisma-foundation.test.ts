@@ -34,6 +34,39 @@ test("isPrismaReady returns false on query failure without throwing", async () =
   assert.equal(await isPrismaReady(fakePrisma), false);
 });
 
+test("student registration creates an active account and hashed authenticated session atomically", async () => {
+  let accountData: { emailNormalized: string; displayName: string; status: string; credential: { create: { passwordHash: string; mfaEnabled: boolean } } } | undefined;
+  let sessionData: { userId: string; tokenHash: string; csrfTokenHash: string; expiresAt: Date } | undefined;
+  const transaction = {
+    user: {
+      create: async ({ data }: { data: NonNullable<typeof accountData> }) => {
+        accountData = data;
+        return { id: "new-student-user" };
+      },
+    },
+    authSession: {
+      create: async ({ data }: { data: NonNullable<typeof sessionData> }) => { sessionData = data; return {}; },
+    },
+  };
+  const fakePrisma = {
+    $transaction: async (work: (tx: typeof transaction) => Promise<unknown>) => work(transaction),
+  } as unknown as PrismaClient;
+  const service = new PrismaIdentityService(fakePrisma, config);
+  const result = await service.register({ email: " Student@Example.test ", displayName: " New Student ", password: "new-student-password-long" });
+
+  assert.ok(result);
+  assert.equal(accountData?.emailNormalized, "student@example.test");
+  assert.equal(accountData?.displayName, "New Student");
+  assert.equal(accountData?.status, "active");
+  assert.equal(accountData?.credential.create.mfaEnabled, false);
+  assert.match(accountData?.credential.create.passwordHash ?? "", /^\$argon2id\$/);
+  assert.notEqual(accountData?.credential.create.passwordHash, "new-student-password-long");
+  assert.equal(sessionData?.userId, "new-student-user");
+  assert.equal(sessionData?.tokenHash, sha256(result.token));
+  assert.equal(sessionData?.csrfTokenHash.length, 64);
+  assert.equal(sessionData?.expiresAt.getTime(), result.expiresAt.getTime());
+});
+
 test("PrismaIdentityService handles duplicate registration, recovery token hashing, single-use reset, and session revocation", async () => {
   const tokens: Array<{ id: string; userId: string; tokenHash: string; expiresAt: Date; usedAt: Date | null }> = [];
   let updatedPasswordHash = "";
@@ -97,7 +130,7 @@ test("PrismaIdentityService handles duplicate registration, recovery token hashi
   const service = new PrismaIdentityService(fakePrisma, config);
 
   // Duplicate P2002 registration stays non-enumerating
-  await service.register({ email: "ada@example.com", displayName: "Ada", password: "correct-horse-battery-staple" });
+  assert.equal(await service.register({ email: "ada@example.com", displayName: "Ada", password: "correct-horse-battery-staple" }), undefined);
 
   // currentUser includes platformPermissions
   const me = await service.currentUser("u1");
@@ -186,6 +219,7 @@ test("Prisma identity cleanup is bounded, expiry-scoped, and clears stale MFA se
 
 test("PrismaOrganizationService enforces LAST_OWNER protection and role hierarchy", async () => {
   const fakeTx = {
+    organization: { findFirst: async () => ({ kind: "institution" }) },
     organizationMembership: {
       findFirst: async ({ where }: { where: { userId: string } }) =>
         where.userId === "admin-1"

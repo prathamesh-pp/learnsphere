@@ -17,7 +17,7 @@ export class ProcessLocalRateLimitStore implements RateLimitStore {
   }
 }
 
-/** Process-local limiter. Replace with a shared atomic store before multi-instance production deployment. */
+/** Uses a process-local default for isolated tests; normal runtime injects the atomic PostgreSQL store. */
 export function createAuthRateLimiter(limit: number, windowMs: number, store: RateLimitStore = new ProcessLocalRateLimitStore()) {
   return async (request: Request, response: Response, next: NextFunction): Promise<void> => {
     const now = Date.now();

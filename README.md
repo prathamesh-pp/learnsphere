@@ -1,129 +1,117 @@
 # LearnSphere
 
-LearnSphere is a full-stack learning management system with organization-scoped course publishing, public marketplace discovery, protected learning, assessments, and course certificates.
+## About LearnSphere
 
-## Features
+LearnSphere is a multi-tenant learning and career platform for coaching classes, training institutes, and educational organizations. It brings course delivery, assessments, learner progress, batches, and institute placement workflows into one web application. Organizations manage their own members and learning data, while server-side permissions keep each organization's records isolated.
 
-- Marketplace and payment implementation details: [pricing, checkout, refunds, receipts, and Razorpay test configuration](docs/architecture/marketplace-payments.md).
+## Key Features
 
-- Cookie-based sessions with CSRF and Origin protection, session expiry, MFA, and account recovery foundations.
-- Organization membership and permission checks with tenant-scoped course management.
-- Instructor course and lesson authoring, publishing, and archiving.
-- Course discovery, enrollment, protected lesson content, and progress tracking.
-- Public marketplace search and filters, free and paid course prices, server-priced carts, coupon quoting, purchase history, instructor revenue summaries, refund requests, and audited platform refund controls.
-- Razorpay checkout is disabled by default and accepts test keys only. Order fulfillment follows signed checkout verification or a verified webhook; no browser-only success path or payout integration is included. Platform fees default to zero and live mode is rejected.
-- Instructor assessment drafts, question authoring, publication, timed and untimed attempts, answer autosave, objective grading, manual grading, and visibility-controlled learner results.
-- Community: privacy-filtered professional profiles, follows/connections/blocks, cursor-paginated posts, owned post/comment edits and removals, public/private groups with owner/moderator membership review, notification preferences and read state, direct/group messaging, recipient notifications, reports, and session-authenticated Socket.IO delivery. Q&A, reactions, bookmarks, mentions, attachments, ranking, E2E encryption, and advanced moderation remain deferred. See [community and messaging architecture](docs/architecture/community-messaging.md) for current boundaries.
-- Jobs and internships: company profiles, organization-scoped listing management and platform review, searchable openings, saved jobs, candidate applications/status history, recruiter notes and interviews, and privacy-controlled career profiles. Resume upload, scheduled job alerts, email delivery, and calendar integration remain deferred. See [jobs and recruitment architecture](docs/architecture/jobs-recruitment.md).
-- Configurable course completion rules for verified lesson progress, mandatory sections, and graded assessments, with optional instructor approval.
-- Idempotent certificates with immutable learner/course/issuer snapshots, audited issuance and revocation, student collection, on-demand A4 landscape PDFs, QR verification, and a public verification page.
-- Organization-scoped certificate overview, issuer display settings, and certificate audit history. Public verification is rate-limited in-process; use a shared limiter before running multiple API instances.
-- Structured rich-text lessons, HTTPS learning links, server-limited external video playback, and optional Cloudinary-backed private video/PDF/resource uploads. Media fails closed until Cloudinary is configured; private delivery stays disabled until the account's real video and raw-file smoke tests are confirmed.
-- API and frontend tests, with PostgreSQL integration tests guarded for an isolated local test database.
+- **Learning management:** organization members, invitations, role permissions, learner dashboards, and organization settings.
+- **Courses and learning:** course authoring and discovery, sections, lessons, learning materials, enrollment, and progress tracking.
+- **Batches:** organization-scoped cohorts with instructor/student rosters and course associations.
+- **Assessments:** assignments, quizzes, student attempts, automatic objective grading, and instructor grading for written answers.
+- **Certificates:** completion rules, issuance and revocation, learner collections, PDF certificates, and public code/QR verification.
+- **Placements:** institute partner companies, vacancies, eligibility, placement drives, applications, interviews, outcomes, and reports.
+- **Community and notifications:** profiles, communities, posts, conversations, messages, preferences, and notifications.
+- **Subscriptions and administration:** manually managed plans and entitlements, platform administration, and tenant-scoped support.
+- **Commerce:** catalog pricing, carts, orders, coupons, receipts, and refund workflows. Razorpay is test-mode only and disabled by default; payouts and tax invoices are not implemented.
 
-Automated payouts, cohorts, live classes, and advanced analytics are not implemented. Purchase receipts are downloadable PDFs but are not tax invoices; moderated ratings are not included. Certificate QR rendering supports verification URLs up to 75 UTF-8 bytes. Assessment integrity uses server-side enrollment, attempt, deadline, and grading checks; it is not a proctoring system and cannot prevent off-platform collaboration or capture.
+## User Roles
 
-## Technology
+- **Platform Admin:** uses a separately granted platform scope to manage organizations, users, onboarding, plans, moderation, and support. Sensitive actions require recent MFA.
+- **Organization Admin:** manages one or more institution workspaces, members, invitations, settings, batches, and organization operations.
+- **Instructor:** creates and manages authorized courses, curriculum, assessments, and learner feedback/progress.
+- **Student:** discovers and enrolls in courses, learns, submits assessments, tracks progress, views permitted results/certificates, and accesses institute placement opportunities.
+- **Placement Coordinator:** institute staff who manage partner companies, vacancies, drives, eligibility, applications, interviews, and outcomes.
 
-TypeScript, React, Vite, Redux Toolkit Query, Node.js, Express, PostgreSQL, Prisma, Zod, and npm workspaces. See [technology decisions](docs/architecture/technology-decisions.md) for current architecture and historical migration context.
+Companies are institute-managed partner profiles and do not need separate LearnSphere accounts. **Recruiter** and **Company Admin** are not active product roles. Legacy role values and some older job-management paths remain for compatibility; retiring those paths is a release limitation.
 
-## Repository layout
+## How It Works
 
-- `apps/api` — Express API, Prisma persistence, authorization, and API tests.
-- `apps/web` — React application and frontend tests.
-- `packages/shared` — shared TypeScript package.
-- `docs/architecture` — product, architecture, API, data, and UI documentation.
-- `docs/security` — identity and session security notes.
-- `docs/media` — Cloudinary setup and private-delivery verification.
+**Organization onboarding:** a Platform Admin provisions an organization through the privileged administrative workflow; an Organization Admin manages settings and invites staff and students. Platform grants are provisioned through a separately audited operational process, not public self-service.
 
-## Requirements
+**Teaching and learning:** an Organization Admin manages instructor membership and batches. An authorized Instructor creates a course, adds sections and lessons, and publishes it. Students discover and enroll in permitted courses, access lessons, and save progress. Instructors can review enrollment and learning progress.
 
-- Node.js 20 or newer and npm.
-- PostgreSQL 16 or newer. Prisma migrations define the application schema.
+**Placements:** a Placement Coordinator adds an institute partner company, creates vacancies and drives, sets eligibility, and tracks student applications, interviews, and outcomes. Student and organization records remain scoped to the relevant institute.
 
-## Local setup
+## Technology Stack
 
-1. Install dependencies from the repository root:
+- React 19, TypeScript, Vite, React Router, Redux Toolkit, and RTK Query
+- Node.js, TypeScript, Express 5, and Zod
+- **PostgreSQL with Prisma 7** for application persistence and migrations
+- Argon2id password hashing, server-side sessions, CSRF/Origin protection, and MFA
+- Socket.IO for authenticated community realtime events
+- Optional Cloudinary private media and Resend email integrations; Razorpay test integration is disabled by default
 
-   ```sh
-   npm ci
-   ```
+## Run Locally
 
-2. Copy `.env.example` to `apps/api/.env` and set `DATABASE_URL` to your local PostgreSQL database. In PowerShell, use `Copy-Item .env.example apps/api/.env`. Apply the Prisma migrations to a newly created local development database before launching the API. Generate a unique MFA key:
-
-   ```sh
-   node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
-   ```
-
-   Put the generated value in `MFA_ENCRYPTION_KEY`. The example file contains placeholders and development defaults only. Never use its key placeholder as a real key.
-
-   To enable Cloudinary, set `MEDIA_STORAGE_PROVIDER=cloudinary` and set `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` in the API environment only. Keep `CLOUDINARY_PRIVATE_DELIVERY_VERIFIED=false` until completing the real-account procedure in [Cloudinary media setup](docs/media/cloudinary.md). Never put these values in `apps/web/.env*` or a `VITE_` variable. The API streams uploads to Cloudinary using the official server SDK; credentials are not returned to the browser.
-
-3. Start the API and web app:
-
-   ```sh
-   npm run dev
-   ```
-
-   The API listens on port 4000 and the Vite app on port 5173 by default. To override the browser API endpoint, create `apps/web/.env.local` with `VITE_API_BASE_URL=http://localhost:4000/api/v1`.
-
-## Commands
-
-Run from the repository root:
-
-| Command | Purpose |
-| --- | --- |
-| `npm run dev` | Run API and web development servers |
-| `npm run build` | Build shared package, web app, and API |
-| `npm run typecheck` | Typecheck shared package, API, and web app |
-| `npm test` | Run API unit and HTTP tests |
-| `npm run test:integration:postgres:all` | Run all PostgreSQL integration tests against the isolated local PostgreSQL database |
-| `npm run test:integration` | Run PostgreSQL integration tests against the isolated local PostgreSQL database |
-| `npm run test --workspace @lms/web` | Run frontend tests |
-| `npm run openapi:generate` | Generate `docs/architecture/openapi.json` from the current Zod schemas and route contract |
-| `npm run openapi:check` | Validate the OpenAPI structure, route coverage, and generated artifact freshness |
-| `npm run verify` | Run typechecks, API and frontend tests, OpenAPI checks, production builds, and `git diff --check` |
-
-The application and supported test suites use PostgreSQL through Prisma. PostgreSQL integration tests require the documented isolated local test database; no MongoDB runtime, test database, or Mongoose dependency is used.
-
-## Architecture and operations
-
-- [System architecture](docs/architecture/system-architecture.md)
-- [Database design](docs/architecture/database-design.md)
-- [API design](docs/architecture/api-design.md)
-- [Technology decisions and database migration decision](docs/architecture/technology-decisions.md)
-- [Environment configuration and deployment limits](docs/architecture/environment.md)
-- [Implementation roadmap](docs/architecture/implementation-roadmap.md)
-
-The API's rate limiter is process-local. Before running multiple API instances, replace it with a shared atomic store and test its outage behavior. No Redis service is currently required. The deployment must provide PostgreSQL with connectivity suitable for Prisma transactions.
-
-## OpenAPI reference
-
-Run `npm run openapi:generate` after changing routes or Zod request schemas. Run `npm run openapi:check` to catch stale output and invalid or undocumented routes. While `NODE_ENV` is not `production`, the API serves the interactive request explorer at [http://localhost:4000/api/docs](http://localhost:4000/api/docs) and the generated contract at [http://localhost:4000/api/openapi.json](http://localhost:4000/api/openapi.json). The explorer uses the current browser session and fetches CSRF tokens for unsafe authenticated requests. Never paste real passwords or provider credentials into example requests.
-
-The contract uses Zod's JSON Schema conversion for request bodies and query filters. Response payloads retain the API's current `data` or `error` envelopes; where a response model is not defined in the code, the spec describes the envelope without inventing resource fields.
-
-## Local PostgreSQL integration tests
-
-PostgreSQL integration tests require a local, isolated database with the Prisma migrations already applied. Use host `127.0.0.1` (the guard also permits `localhost`), port `5433`, role `learnsphere_test`, database `learnsphere_identity_test`, and no query parameter except optional `schema=public`. Do not use a production or shared database.
-
-Set all three test URLs to that same isolated database URL. If local authentication requires a password, URI-encode it in the URL and do not commit or share it. The job-search suite uses `PG_COURSE_TEST_URL`.
+Prerequisites: Windows PowerShell, Node.js 22.12 or newer, npm, Git, and a local PostgreSQL server.
 
 ```powershell
-$testUrl = "postgresql://learnsphere_test@127.0.0.1:5433/learnsphere_identity_test?schema=public"
+git clone https://github.com/prathamesh-pp/learnsphere.git
+Set-Location learnsphere
+git switch FE
+npm.cmd install
+```
+
+Create a local database and role in PostgreSQL using your administrator account. Choose a local-only password:
+
+```sql
+CREATE ROLE learnsphere LOGIN PASSWORD 'replace-with-a-local-password';
+CREATE DATABASE learnsphere OWNER learnsphere;
+```
+
+Copy the environment template and edit the API configuration:
+
+```powershell
+Copy-Item .env.example apps/api/.env
+notepad apps/api/.env
+```
+
+Set `DATABASE_URL` to your local PostgreSQL URL, for example `postgresql://learnsphere:<local-password>@127.0.0.1:5432/learnsphere?schema=public`. Generate a unique `MFA_ENCRYPTION_KEY` for this environment and add it to `apps/api/.env`:
+
+```powershell
+node -p "require('node:crypto').randomBytes(32).toString('base64url')"
+```
+
+Keep the generated key and database password private. `apps/api/.env` is ignored by Git.
+
+```powershell
+npm.cmd run db:generate
+npm.cmd run db:migrate
+npm.cmd run db:status
+npm.cmd run dev
+```
+
+`db:migrate` is for local development only. The normal dev command starts the web app at <http://localhost:5173> and API at <http://localhost:4000>. API liveness is <http://localhost:4000/api/health>; development API docs are at <http://localhost:4000/api/docs>. Press **Ctrl+C** in the dev terminal to stop both servers.
+
+## Testing
+
+Commands below are defined in the root and workspace `package.json` files:
+
+```powershell
+npm.cmd test
+npm.cmd run test --workspace @lms/web
+npm.cmd run typecheck
+npm.cmd run openapi:check
+npm.cmd run build
+npm.cmd run verify
+```
+
+PostgreSQL integration tests require explicit `PG_IDENTITY_TEST_URL`, `PG_ORGANIZATION_TEST_URL`, and `PG_COURSE_TEST_URL` values targeting only the isolated loopback database `learnsphere_identity_test` on port `5433`, using the restricted `learnsphere_test` role. The helper rejects other targets. In PowerShell, configure the URLs for the current process and run the suite:
+
+```powershell
+$testUrl = 'postgresql://learnsphere_test:<local-test-password>@127.0.0.1:5433/learnsphere_identity_test?schema=public'
 $env:PG_IDENTITY_TEST_URL = $testUrl
 $env:PG_ORGANIZATION_TEST_URL = $testUrl
 $env:PG_COURSE_TEST_URL = $testUrl
-npm run test:integration:postgres:all
-Remove-Item Env:PG_IDENTITY_TEST_URL, Env:PG_ORGANIZATION_TEST_URL, Env:PG_COURSE_TEST_URL
+npm.cmd run test:integration:postgres:all
 ```
 
-The root command builds `@lms/shared` and generates Prisma Client before running the PostgreSQL suites. The isolation helper rejects any database outside the explicitly named loopback test database.
+Replace the placeholder locally. Never point integration tests at production or your ordinary development database. Integration suites use scoped test fixtures, not a database reset or seed.
 
-## Optional providers and deployment limits
+## Project Status
 
-Cloudinary is optional and configured only through API environment variables. Keep protected delivery disabled until the account-specific media checks in [Cloudinary setup](docs/media/cloudinary.md) pass. Account recovery email uses an optional Resend integration and is not delivered unless `RESEND_API_KEY` is configured; production also needs a sender verified with Resend. Payments remain disabled by default and limited to Razorpay test mode. Production deployment needs HTTPS, PostgreSQL, managed secrets, backups and restore drills. Free hosting plans vary and can impose sleeping processes, storage, connection, bandwidth, or egress limits; this repository provisions no hosting and guarantees no provider's free tier.
+Learning, courses, batches, assessments, certificates, institute placements, community, administration, subscriptions, support, and commerce have application code and automated test coverage. External behavior depends on configuration: recovery/invitation email needs Resend; private media delivery needs verified Cloudinary settings; Razorpay checkout is test-only and disabled by default. Plans are manually assigned, and no separate background worker is configured.
 
-## Implementation status
-
-The implemented workflow is organization-scoped course authoring and learner progress, supported by identity, session, membership, and authorization foundations. The Cloudinary media adapter is implemented but requires server-side account configuration and real-account verification before protected delivery is enabled. Architecture documents distinguish current features from planned capabilities. Production deployment, external email delivery, and payment processing are not configured by this repository.
+The complete real-browser, cross-role Organization Admin → Instructor → Student acceptance workflow and responsive browser checks are still pending. Legacy recruiter/company job-management paths also need retirement or replacement before the five-role product can be considered fully integrated.

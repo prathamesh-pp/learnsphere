@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { sha256 } from "../security/auth-crypto.js";
 import { rolesAllow } from "../authorization/organization-policy.js";
+import { hasAssignedBatchCourseAccess } from "../authorization/course-assignment.js";
 import { generateCertificatePdf } from "./certificate-pdf.service.js";
 
 const certificateSelect = {
@@ -181,7 +182,8 @@ export class PrismaCertificateService {
         include: { roleBindings: { select: { role: true } } },
       });
       const roles = membership?.roleBindings.map((r) => r.role) ?? [];
-      if (!membership || (!rolesAllow(roles, "course.manage") && !(rolesAllow(roles, "course.manage.own") && course.ownerId === actorId))) {
+      const assigned = membership && rolesAllow(roles, "batch.read") && await hasAssignedBatchCourseAccess(tx, course.tenantId, course.id, actorId);
+      if (!membership || (!rolesAllow(roles, "course.manage") && !(rolesAllow(roles, "course.manage.own") && course.ownerId === actorId) && !assigned)) {
         throw new PrismaCertificateError(403, "FORBIDDEN");
       }
 
@@ -251,7 +253,8 @@ export class PrismaCertificateService {
     if (!course?.tenantId) throw new PrismaCertificateError(404, "NOT_FOUND");
     const membership = await this.prisma.organizationMembership.findFirst({ where: { tenantId: course.tenantId, userId: actorId, status: "active" }, include: { roleBindings: { select: { role: true } } } });
     const roles = membership?.roleBindings.map((r) => r.role) ?? [];
-    if (!membership || (!rolesAllow(roles, "course.manage") && !(rolesAllow(roles, "course.manage.own") && course.ownerId === actorId))) throw new PrismaCertificateError(403, "FORBIDDEN");
+    const assigned = membership && rolesAllow(roles, "batch.read") && await this.prisma.$transaction((tx) => hasAssignedBatchCourseAccess(tx, course.tenantId!, course.id, actorId));
+    if (!membership || (!rolesAllow(roles, "course.manage") && !(rolesAllow(roles, "course.manage.own") && course.ownerId === actorId) && !assigned)) throw new PrismaCertificateError(403, "FORBIDDEN");
     return course;
   }
 

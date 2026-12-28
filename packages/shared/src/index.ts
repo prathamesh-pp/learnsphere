@@ -2,34 +2,33 @@ export type UserRole = "student" | "instructor" | "admin";
 
 export const API_PREFIX = "/api/v1";
 
-export const ORGANIZATION_ROLES = [
-  "STUDENT",
-  "INSTRUCTOR",
+/** Legacy values remain readable from persisted memberships, but are not assignable. */
+export const LEGACY_ORGANIZATION_ROLES = [
   "RECRUITER",
   "HIRING_MANAGER",
   "RECRUITMENT_REVIEWER",
   "RECRUITMENT_ADMIN",
   "COMPANY_ADMIN",
   "MENTOR",
+] as const;
+
+export const ASSIGNABLE_ORGANIZATION_ROLES = [
+  "STUDENT",
+  "INSTRUCTOR",
+  "PLACEMENT_COORDINATOR",
   "ORGANIZATION_ADMIN",
 ] as const;
 
+export const ORGANIZATION_ROLES = [...ASSIGNABLE_ORGANIZATION_ROLES, ...LEGACY_ORGANIZATION_ROLES] as const;
+export type AssignableOrganizationRole = (typeof ASSIGNABLE_ORGANIZATION_ROLES)[number];
 export type OrganizationRole = (typeof ORGANIZATION_ROLES)[number];
 
 export const INSTRUCTOR_ROLES: readonly OrganizationRole[] = [
   "INSTRUCTOR",
   "ORGANIZATION_ADMIN",
-  "COMPANY_ADMIN",
 ];
 
-export const RECRUITMENT_ROLES: readonly OrganizationRole[] = [
-  "RECRUITER",
-  "HIRING_MANAGER",
-  "RECRUITMENT_REVIEWER",
-  "RECRUITMENT_ADMIN",
-  "COMPANY_ADMIN",
-  "ORGANIZATION_ADMIN",
-];
+export const PLACEMENT_ROLES: readonly OrganizationRole[] = ["PLACEMENT_COORDINATOR"];
 
 export interface ApiErrorResponse {
   error: {

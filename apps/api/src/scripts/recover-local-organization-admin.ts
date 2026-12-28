@@ -80,12 +80,12 @@ async function main(): Promise<void> {
       throw new Error("Live PostgreSQL identity, version, or restricted-role checks did not match the authorized local target.");
     }
     const [organization, user] = await Promise.all([
-      prisma.organization.findFirst({ where: { id: target.organizationId, name: target.organizationName, status: "active" }, select: { id: true, name: true } }),
+      prisma.organization.findFirst({ where: { id: target.organizationId, name: target.organizationName, status: "active" }, select: { id: true, name: true, kind: true } }),
       prisma.user.findFirst({ where: { id: target.userId, emailNormalized: target.email }, include: { credential: true, memberships: { where: { status: "active", tenantId: target.organizationId }, include: { roleBindings: { select: { role: true } } } } } }),
     ]);
     const membership = user?.memberships[0];
     const roles = membership?.roleBindings.map(({ role }) => role) ?? [];
-    if (!organization || !user || user.status !== "active" || !user.credential || user.memberships.length !== 1 || !roles.some((role) => role === "COMPANY_ADMIN" || role === "ORGANIZATION_ADMIN")) {
+    if (!organization || organization.kind === "company" || !user || user.status !== "active" || !user.credential || user.memberships.length !== 1 || !roles.includes("ORGANIZATION_ADMIN")) {
       throw new Error("The exact active walkthrough Organization Admin account and membership were not found; recovery was not attempted.");
     }
 

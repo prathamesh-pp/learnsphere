@@ -1,5 +1,5 @@
 import { Link, Navigate, Outlet, createBrowserRouter, useLocation } from "react-router-dom";
-import { INSTRUCTOR_ROLES, RECRUITMENT_ROLES, type OrganizationRole } from "@lms/shared";
+import { INSTRUCTOR_ROLES, type OrganizationRole } from "@lms/shared";
 import { App } from "./App";
 import { useCurrentUserQuery, useMyOrganizationsQuery } from "./services/api";
 import { CourseDetailPage, CourseDiscoveryPage } from "./features/courses/discovery";
@@ -9,7 +9,7 @@ import { InstructorAssessmentsPage, StudentAssessmentsPage } from "./features/as
 import { CertificateCollectionPage, PublicCertificateVerificationPage } from "./features/certificates/certificates";
 import { CartPage, PurchasesPage } from "./features/courses/marketplace-commerce";
 import { CommunityPage } from "./features/community/community";
-import { CareerProfilePage, JobAlertsPage, JobBoardPage, JobDetailPage, JobModerationPage, MyApplicationsPage, RecruiterApplicationsPage, RecruiterInterviewsPage, RecruiterPage, SavedJobsPage } from "./features/jobs/jobs";
+import { CareerProfilePage, JobAlertsPage, JobBoardPage, JobDetailPage, JobModerationPage, MyApplicationsPage, SavedJobsPage } from "./features/jobs/jobs";
 import { AboutPage, CareerEntryPage, LandingPage } from "./pages/public";
 import { StudentGradesPage } from "./pages/student-grades";
 import { StudentAssignmentsPage } from "./pages/student-assignments";
@@ -20,7 +20,10 @@ import { ForgotPasswordPage, LoginPage, RegisterPage, ResetPasswordPage } from "
 import { AcceptInvitePage } from "./pages/accept-invite";
 import { AdminUsersPage } from "./pages/admin-users";
 import { OrganizationAdminPage } from "./pages/organization-admin";
+import { PlacementDashboardPage, StudentPlacementPage } from "./pages/placement";
 import { SecuritySettingsPage } from "./pages/security";
+import { SupportPage } from "./pages/support";
+import { AdminPlansPage } from "./pages/admin-plans";
 
 function RequireAuth() {
   const session = useCurrentUserQuery(); const location = useLocation();
@@ -44,7 +47,7 @@ function RequireRole({ allowedRoles, requiredPlatformPermission }: { allowedRole
   }
   const user = session.data?.data.user;
   const hasPlatformPermission = requiredPlatformPermission ? Boolean(user?.platformPermissions?.includes(requiredPlatformPermission)) : true;
-  const hasOrgRole = allowedRoles ? (orgs.data?.data.organizations ?? []).some((org) => org.roles.some((role) => allowedRoles.includes(role))) : true;
+  const hasOrgRole = allowedRoles ? (orgs.data?.data.organizations ?? []).some((org) => org.kind !== "company" && org.roles.some((role) => allowedRoles.includes(role))) : true;
   if (!hasPlatformPermission || !hasOrgRole) {
     return <main className="protected-unavailable" role="alert"><span className="eyebrow">ACCESS RESTRICTED</span><h1>You do not have permission to view this page.</h1><p>This workspace is restricted to authorized {requiredPlatformPermission ? "platform moderators" : "organization members"}.</p><Link className="button button-dark" to="/dashboard">Back to dashboard</Link><Link to="/courses">Browse courses</Link></main>;
   }
@@ -58,11 +61,11 @@ export const router = createBrowserRouter([
     { index: true, element: <LandingPage/> }, { path: "courses", element: <CourseDiscoveryPage/> }, { path: "courses/:courseId", element: <CourseDetailPage/> },
     { path: "career", element: <CareerEntryPage/> }, { path: "about", element: <AboutPage/> }, { path: "profile", element: <StudentProfilePage/> }, { path: "jobs", element: <JobBoardPage/> }, { path: "jobs/:jobId", element: <JobDetailPage/> },
     { element: <RequireAuth/>, children: [
-      { path: "dashboard", element: <WorkspaceLandingPage/> }, { path: "onboarding", element: <OnboardingPage/> }, { path: "org", element: <RequireRole allowedRoles={["ORGANIZATION_ADMIN", "COMPANY_ADMIN"]}/>, children: [{ index: true, element: <OrganizationAdminPage/> }] }, { path: "admin/users", element: <RequireRole requiredPlatformPermission="users.manage"/>, children: [{ index: true, element: <AdminUsersPage/> }] }, { path: "admin/onboarding", element: <RequireRole requiredPlatformPermission="onboarding.review"/>, children: [{ index: true, element: <PlatformOnboardingPage/> }] }, { path: "settings/security", element: <SecuritySettingsPage/> }, { path: "cart", element: <CartPage/> }, { path: "purchases", element: <PurchasesPage/> }, { path: "community", element: <CommunityPage/> },
+      { path: "dashboard", element: <WorkspaceLandingPage/> }, { path: "onboarding", element: <OnboardingPage/> }, { path: "support", element: <SupportPage/> }, { path: "org", element: <RequireRole allowedRoles={["ORGANIZATION_ADMIN"]}/>, children: [{ index: true, element: <OrganizationAdminPage/> }] }, { path: "admin/users", element: <RequireRole requiredPlatformPermission="users.manage"/>, children: [{ index: true, element: <AdminUsersPage/> }] }, { path: "admin/plans", element: <RequireRole requiredPlatformPermission="users.manage"/>, children: [{ index: true, element: <AdminPlansPage/> }] }, { path: "admin/onboarding", element: <RequireRole requiredPlatformPermission="onboarding.review"/>, children: [{ index: true, element: <PlatformOnboardingPage/> }] }, { path: "settings/security", element: <SecuritySettingsPage/> }, { path: "cart", element: <CartPage/> }, { path: "purchases", element: <PurchasesPage/> }, { path: "community", element: <CommunityPage/> },
       { path: "jobs/saved", element: <SavedJobsPage/> }, { path: "jobs/alerts", element: <JobAlertsPage/> }, { path: "applications", element: <MyApplicationsPage/> }, { path: "applications/:applicationId", element: <MyApplicationsPage/> }, { path: "profile/career", element: <CareerProfilePage/> },
-      { element: <RequireRole allowedRoles={RECRUITMENT_ROLES}/>, children: [
-        { path: "recruiter", element: <RecruiterPage/> }, { path: "recruiter/interviews", element: <RecruiterInterviewsPage/> }, { path: "recruiter/jobs/:jobId/applications", element: <RecruiterApplicationsPage/> },
-      ] },
+      { path: "placements", element: <StudentPlacementPage/> },
+      { path: "placement/student", element: <StudentPlacementPage/> },
+      { element: <RequireRole allowedRoles={["PLACEMENT_COORDINATOR", "ORGANIZATION_ADMIN"]}/>, children: [{ path: "placement", element: <PlacementDashboardPage/> }] },
       { element: <RequireRole requiredPlatformPermission="jobs.listing.moderate"/>, children: [
         { path: "admin/jobs", element: <JobModerationPage/> },
       ] },

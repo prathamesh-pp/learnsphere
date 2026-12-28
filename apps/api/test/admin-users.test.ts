@@ -8,6 +8,7 @@ import { PrismaAdminUsersError, PrismaAdminUsersService } from "../src/services/
 import { registrationSchema } from "../src/validators/auth.validators.js";
 
 const ORG_ID = "656565656565656565656501";
+const COMPANY_ORG_ID = "656565656565656565656502";
 const ADMIN_ID = "656565656565656565656511";
 const TARGET_USER_ID = "656565656565656565656512";
 const INVITE_ID = "656565656565656565656521";
@@ -79,7 +80,7 @@ test("PrismaAdminUsersService issues hashed single-use invitations, enforces exp
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(fakePrisma),
     organization: {
       findFirst: async (args: { where: { id: string } }) =>
-        args.where.id === ORG_ID ? { id: ORG_ID, name: "Acme Academy" } : null,
+        args.where.id === ORG_ID ? { id: ORG_ID, name: "Acme Academy", kind: "institution" } : args.where.id === COMPANY_ORG_ID ? { id: COMPANY_ORG_ID, name: "Legacy Company", kind: "company" } : null,
     },
     organizationInvitation: {
       findFirst: async (args: { where: { tenantId?: string; emailNormalized?: string; status?: string } }) =>
@@ -96,7 +97,7 @@ test("PrismaAdminUsersService issues hashed single-use invitations, enforces exp
         if (!found) return null;
         return {
           ...found,
-          organization: { id: found.tenantId, name: "Acme Academy", kind: "institution" },
+          organization: { id: found.tenantId, name: "Acme Academy", kind: found.tenantId === COMPANY_ORG_ID ? "company" : "institution", status: "active" },
           roleBindings: found.roles.map((role) => ({ role })),
         };
       },
@@ -194,6 +195,27 @@ test("PrismaAdminUsersService issues hashed single-use invitations, enforces exp
   assert.equal(state.invitations[0]!.tokenHash, sha256(token));
   assert.notEqual(state.invitations[0]!.tokenHash, token);
 
+  const placementInvite = await service.createInvitation(
+    ADMIN_ID,
+    { organizationId: ORG_ID, email: "placement@example.com", roles: ["PLACEMENT_COORDINATOR"] },
+    "req-placement",
+    { isConfigured: false, sendPasswordResetEmail: async () => undefined },
+    "http://localhost:5173",
+    "test",
+  );
+  assert.ok(placementInvite.devInviteUrl);
+  assert.deepEqual(state.invitations[1]!.roles, ["PLACEMENT_COORDINATOR"]);
+  await assert.rejects(
+    service.createInvitation(ADMIN_ID, { organizationId: COMPANY_ORG_ID, email: "legacy@example.com", roles: ["PLACEMENT_COORDINATOR"] }, "req-company", { isConfigured: false, sendPasswordResetEmail: async () => undefined }, "http://localhost:5173", "test"),
+    (err: unknown) => err instanceof PrismaAdminUsersError && err.status === 422 && err.code === "COMPANY_ACCOUNTS_DISABLED",
+  );
+  for (const role of ["RECRUITER", "COMPANY_ADMIN"] as const) {
+    await assert.rejects(
+      service.createInvitation(ADMIN_ID, { organizationId: ORG_ID, email: `legacy-${role.toLowerCase()}@example.com`, roles: [role] }, `req-${role}`, { isConfigured: false, sendPasswordResetEmail: async () => undefined }, "http://localhost:5173", "test"),
+      (err: unknown) => err instanceof PrismaAdminUsersError && err.status === 422 && err.code === "ROLE_NOT_ASSIGNABLE",
+    );
+  }
+
   const preview = await service.getInvitationPreview(token);
   assert.equal(preview.email, "instructor@example.com");
   assert.deepEqual(preview.roles, ["INSTRUCTOR"]);
@@ -203,6 +225,45 @@ test("PrismaAdminUsersService issues hashed single-use invitations, enforces exp
   assert.equal(accepted.activated, true);
   assert.deepEqual(accepted.roles, ["INSTRUCTOR"]);
   assert.deepEqual(state.memberships[0]!.roles, ["INSTRUCTOR"]);
+
+  const legacyCompanyToken = "legacy-company-invite-token";
+  state.invitations.push({
+    id: "legacy-company-invite",
+    tenantId: COMPANY_ORG_ID,
+    emailNormalized: "external-company-user@example.com",
+    tokenHash: sha256(legacyCompanyToken),
+    invitedBy: ADMIN_ID,
+    acceptedBy: null,
+    status: "pending",
+    expiresAt: new Date(Date.now() + 60_000),
+    roles: ["STUDENT"],
+  });
+  const userCountBeforeLegacyInvite = state.users.size;
+  await assert.rejects(
+    () => service.acceptInvitationWithPassword(legacyCompanyToken, { displayName: "External User", password: "very-strong-password-123" }, "req-company-accept"),
+    (err: unknown) => err instanceof PrismaAdminUsersError && err.status === 410 && err.code === "COMPANY_ACCOUNTS_DISABLED",
+  );
+  assert.equal(state.users.size, userCountBeforeLegacyInvite);
+  assert.equal(state.invitations.at(-1)?.status, "pending");
+
+  const legacyRoleToken = "legacy-recruiter-invite-token";
+  state.invitations.push({
+    id: "legacy-role-invite",
+    tenantId: ORG_ID,
+    emailNormalized: "legacy-role-user@example.com",
+    tokenHash: sha256(legacyRoleToken),
+    invitedBy: ADMIN_ID,
+    acceptedBy: null,
+    status: "pending",
+    expiresAt: new Date(Date.now() + 60_000),
+    roles: ["RECRUITER"],
+  });
+  await assert.rejects(
+    () => service.acceptInvitationWithPassword(legacyRoleToken, { displayName: "Legacy User", password: "very-strong-password-123" }, "req-legacy-accept"),
+    (err: unknown) => err instanceof PrismaAdminUsersError && err.status === 422 && err.code === "ROLE_NOT_ASSIGNABLE",
+  );
+  assert.equal(state.users.size, userCountBeforeLegacyInvite);
+  assert.equal(state.invitations.at(-1)?.status, "pending");
 
   // Reuse is rejected with 409 INVITATION_USED
   await assert.rejects(

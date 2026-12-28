@@ -21,11 +21,11 @@ export function requireOrganizationPermission(permission: string, config: AppCon
     if (!validId(tenantId)) { response.status(404).json({ error: { code: "NOT_FOUND", message: "The requested resource was not found." } }); return; }
     try {
       const { prisma, identity } = prismaServices(config);
-      const member = await prisma.organizationMembership.findFirst({ where: { tenantId, userId: actorId, status: "active", organization: { status: "active" } }, include: { roleBindings: { select: { role: true } } } });
+      const member = await prisma.organizationMembership.findFirst({ where: { tenantId, userId: actorId, status: "active", organization: { status: "active", kind: { not: "company" } } }, include: { roleBindings: { select: { role: true } } } });
       if (!member) { await recordDenied(request, actorId, tenantId, permission, config); response.status(404).json({ error: { code: "NOT_FOUND", message: "The requested resource was not found." } }); return; }
       const roles = member.roleBindings.map(({ role }) => role);
       if (!rolesAllow(roles, permission)) { await recordDenied(request, actorId, tenantId, permission, config); response.status(403).json({ error: { code: "FORBIDDEN", message: "Access is not permitted." } }); return; }
-      if (roles.includes("ORGANIZATION_ADMIN") || roles.includes("COMPANY_ADMIN")) {
+      if (roles.includes("ORGANIZATION_ADMIN")) {
         const context = request.authContext!; const now = Date.now(); const verifiedAt = context.mfaVerifiedAt?.getTime();
         const maxAge = permission === "organization.read" ? config.platformAdminMfaMaxAgeSeconds : config.platformAdminSensitiveMfaMaxAgeSeconds;
         if (!context.mfaVerified || verifiedAt === undefined || verifiedAt > now || now - verifiedAt > maxAge * 1000 || !await identity.mfaEnabled(actorId)) { response.status(403).json({ error: { code: "MFA_REQUIRED", message: "Recent multi-factor verification is required." } }); return; }

@@ -1,6 +1,7 @@
 import { randomInt } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { rolesAllow } from "../authorization/organization-policy.js";
+import { hasAssignedBatchCourseAccess } from "../authorization/course-assignment.js";
 
 export class PrismaAssessmentError extends Error {
   constructor(readonly status: 400 | 403 | 404 | 409 | 422, readonly code: string) {
@@ -34,7 +35,8 @@ export class PrismaAssessmentService {
     });
     if (!membership) throw new PrismaAssessmentError(404, "NOT_FOUND");
     const roles = membership.roleBindings.map((r) => r.role);
-    if (!rolesAllow(roles, "course.manage") && !(rolesAllow(roles, "course.manage.own") && course.ownerId === actorId)) {
+    const assigned = rolesAllow(roles, "batch.read") && await hasAssignedBatchCourseAccess(tx, course.tenantId, course.id, actorId);
+    if (!rolesAllow(roles, "course.manage") && !(rolesAllow(roles, "course.manage.own") && course.ownerId === actorId) && !assigned) {
       throw new PrismaAssessmentError(403, "FORBIDDEN");
     }
     return { course, tenantId: course.tenantId };

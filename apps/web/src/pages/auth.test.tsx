@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { LoginPage, RegisterPage } from "./auth";
 
-const mocks = vi.hoisted(() => ({ login: vi.fn(), register: vi.fn() }));
+const mocks = vi.hoisted(() => ({ login: vi.fn(), register: vi.fn(), currentUser: vi.fn() }));
 
 vi.mock("../services/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/api")>();
@@ -11,6 +11,7 @@ vi.mock("../services/api", async (importOriginal) => {
     ...actual,
     useLoginMutation: () => [mocks.login, { isLoading: false, isError: false }],
     useRegisterMutation: () => [mocks.register, { isLoading: false, isError: false }],
+    useLazyCurrentUserQuery: () => [mocks.currentUser, { isLoading: false, isError: false }],
   };
 });
 
@@ -37,7 +38,7 @@ describe("password-first login", () => {
 describe("student-only public registration", () => {
   it("collects full name, email, password, confirm password without role selection and redirects to student dashboard", async () => {
     mocks.register.mockResolvedValueOnce({ data: { message: "Accepted" } });
-    mocks.login.mockResolvedValueOnce({ data: { user: { id: "u1", email: "grace@example.test", displayName: "Grace Hopper" } } });
+    mocks.currentUser.mockReturnValueOnce({ unwrap: () => Promise.resolve({ data: { user: { id: "u1", email: "grace@example.test", displayName: "Grace Hopper" } } }) });
     render(
       <MemoryRouter initialEntries={["/register"]}>
         <Routes>
@@ -70,5 +71,29 @@ describe("student-only public registration", () => {
       }),
     );
     expect(await screen.findByText("Student Dashboard")).toBeTruthy();
+    expect(mocks.currentUser).toHaveBeenCalledOnce();
+    expect(mocks.login).not.toHaveBeenCalled();
+  });
+
+  it("keeps duplicate registration generic without attempting password login", async () => {
+    mocks.register.mockResolvedValueOnce({ data: { message: "Accepted" } });
+    mocks.currentUser.mockReturnValueOnce({ unwrap: () => Promise.reject({ status: 401 }) });
+    render(
+      <MemoryRouter initialEntries={["/register"]}>
+        <Routes>
+          <Route path="/register" element={<RegisterPage />} />
+          <Route path="/login" element={<p>Sign in</p>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "Grace Hopper" } });
+    fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "grace@example.test" } });
+    fireEvent.change(screen.getByLabelText(/^Password/i), { target: { value: "very-strong-password-123" } });
+    fireEvent.change(screen.getByLabelText("Confirm password"), { target: { value: "very-strong-password-123" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create Student Account" }));
+
+    expect(await screen.findByRole("heading", { name: "Request received" })).toBeTruthy();
+    expect(mocks.login).not.toHaveBeenCalled();
+    expect(screen.queryByText("Sign in")).toBeNull();
   });
 });

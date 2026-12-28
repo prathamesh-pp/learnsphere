@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, afterEach, test } from "node:test";
 import { Prisma } from "@prisma/client";
+import { sha256 } from "../../src/security/auth-crypto.js";
 import {
   PrismaOrganizationError,
   PrismaOrganizationService,
@@ -22,11 +23,11 @@ async function createUser(label: string) {
   return user;
 }
 
-async function createOrganization(ownerId: string, label = "Postgres Org") {
+async function createOrganization(ownerId: string, label = "Postgres Org", kind: "institution" | "company" = "institution") {
   const result = await organization.createOrganization(ownerId, {
     name: label,
     slug: `${label.toLowerCase().replace(/[^a-z]+/g, "-")}-${randomUUID()}`,
-    kind: "institution",
+    kind,
   }, `req-${runId}`);
   organizationIds.add(result.id);
   return result;
@@ -93,6 +94,64 @@ test("invitation matches account email, accepts once, and rejects duplicates", a
   assert.equal(await prisma.auditEvent.count({
     where: { tenantId: created.id, action: "organization.invitation.accepted" },
   }), 1);
+});
+
+test("placement coordinator can be invited and assigned only in an institute while legacy recruiter membership is preserved", async () => {
+  const instituteOwner = await createUser("Placement Institute Owner");
+  const coordinator = await createUser("Placement Coordinator");
+  const companyOwner = await createUser("Legacy Company Owner");
+  const legacyRecruiter = await createUser("Legacy Recruiter");
+  const institute = await createOrganization(instituteOwner.id, "Placement Institute");
+  const company = await prisma.organization.create({ data: {
+    name: "Legacy Company", slug: `legacy-company-${randomUUID()}`, kind: "company", status: "active", createdBy: companyOwner.id,
+    memberships: { create: { userId: companyOwner.id, status: "active", roleBindings: { create: [{ role: "COMPANY_ADMIN" }] } } },
+  } });
+  organizationIds.add(company.id);
+  const legacyMembership = await prisma.organizationMembership.create({
+    data: { tenantId: company.id, userId: legacyRecruiter.id, status: "active", roleBindings: { create: [{ role: "RECRUITER" }] } },
+  });
+
+  const invitation = await organization.createInvitation(
+    instituteOwner.id,
+    institute.id,
+    coordinator.emailNormalized,
+    ["PLACEMENT_COORDINATOR"],
+    `req-${runId}`,
+  );
+  const accepted = await organization.acceptInvitation(coordinator.id, invitation.token, `req-${runId}`);
+  assert.deepEqual(accepted.roles, ["PLACEMENT_COORDINATOR"]);
+  assert.deepEqual(await organization.getMembershipRoles(coordinator.id, institute.id), ["PLACEMENT_COORDINATOR"]);
+
+  await assert.rejects(
+    organization.createInvitation(companyOwner.id, company.id, coordinator.emailNormalized, ["PLACEMENT_COORDINATOR"], `req-${runId}`),
+    (error: unknown) => error instanceof PrismaOrganizationError && error.code === "NOT_FOUND",
+  );
+  await assert.rejects(
+    organization.updateMemberRoles(companyOwner.id, company.id, legacyRecruiter.id, ["PLACEMENT_COORDINATOR"], `req-${runId}`),
+    (error: unknown) => error instanceof PrismaOrganizationError && error.code === "NOT_FOUND",
+  );
+  await assert.rejects(
+    organization.createInvitation(instituteOwner.id, institute.id, legacyRecruiter.emailNormalized, ["RECRUITER"], `req-${runId}`),
+    (error: unknown) => error instanceof PrismaOrganizationError && error.code === "ROLE_NOT_ASSIGNABLE",
+  );
+  const historicalInvite = await prisma.organizationInvitation.create({
+    data: {
+      tenantId: institute.id,
+      emailNormalized: legacyRecruiter.emailNormalized,
+      tokenHash: sha256("historical-invite-token"),
+      invitedBy: instituteOwner.id,
+      status: "pending",
+      expiresAt: new Date(Date.now() + 60_000),
+      roleBindings: { create: [{ role: "RECRUITER" }] },
+    },
+  });
+  await assert.rejects(
+    organization.acceptInvitation(legacyRecruiter.id, "historical-invite-token", `req-${runId}`),
+    (error: unknown) => error instanceof PrismaOrganizationError && error.code === "ROLE_NOT_ASSIGNABLE",
+  );
+  assert.equal((await prisma.organizationInvitation.findUniqueOrThrow({ where: { id: historicalInvite.id } })).status, "pending");
+  assert.deepEqual(await organization.getMembershipRoles(legacyRecruiter.id, company.id), ["RECRUITER"]);
+  assert.equal(await prisma.organizationMembershipRole.count({ where: { membershipId: legacyMembership.id, role: "RECRUITER" } }), 1);
 });
 
 test("expired and mismatched invitations cannot create memberships", async () => {
