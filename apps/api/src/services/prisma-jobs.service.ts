@@ -191,8 +191,8 @@ export class PrismaJobsService {
 
     const [organization, membership] = await Promise.all([
       db.organization.findFirst({
-        where: { id: organizationId, status: "active", kind: "company" },
-        select: { id: true },
+        where: { id: organizationId, status: "active" },
+        select: { id: true, kind: true },
       }),
       db.organizationMembership.findFirst({
         where: { tenantId: organizationId, userId: actorId, status: "active" },
@@ -202,8 +202,22 @@ export class PrismaJobsService {
 
     if (!organization || !membership) throw new PrismaJobsError(404, "NOT_FOUND");
     const roles = membership.roleBindings.map((r) => r.role);
-    if (!rolesAllow(roles, permission)) throw new PrismaJobsError(403, "FORBIDDEN");
-    return organizationId;
+    if (organization.kind === "institution") {
+      const placementPermissionMap: Record<string, string> = {
+        "jobs.read": "placement.read",
+        "jobs.manage": "placement.manage",
+        "applications.read": "placement.applications.read",
+        "applications.manage": "placement.applications.manage",
+        "interviews.manage": "placement.interviews.manage",
+      };
+      const mapped = placementPermissionMap[permission];
+      if (!mapped) throw new PrismaJobsError(404, "NOT_FOUND");
+      if (!rolesAllow(roles, mapped)) throw new PrismaJobsError(403, "FORBIDDEN");
+      return organizationId;
+    }
+    // Placement and recruitment management is institute-owned. Company-kind
+    // organizations are retained for historical profile references only.
+    throw new PrismaJobsError(404, "NOT_FOUND");
   }
 
   private async assertPlatformModerator(db: Prisma.TransactionClient | PrismaClient, actorId: string) {
@@ -259,7 +273,7 @@ export class PrismaJobsService {
       setweight(to_tsvector('simple', coalesce(j."description", '')), 'C')
     )`;
     const conditions: Prisma.Sql[] = [
-      Prisma.sql`j."status" = 'PUBLISHED'`,
+      Prisma.sql`j."status" = 'PUBLISHED' AND j."placementOnly" = false`,
       Prisma.sql`EXISTS (
         SELECT 1 FROM "organizations" AS o
         WHERE o."id" = j."organizationId" AND o."status" = 'active' AND o."kind" = 'company'
@@ -824,6 +838,7 @@ export class PrismaJobsService {
 
     const where: Prisma.JobListingWhereInput = {
       status: "PUBLISHED",
+      placementOnly: false,
       organization: { status: "active", kind: "company" },
       ...(filters.type ? { opportunityType: filters.type } : {}),
       ...(filters.workMode ? { workMode: filters.workMode } : {}),
@@ -925,7 +940,7 @@ export class PrismaJobsService {
   async getPublishedListing(listingId: string) {
     assertValidId(listingId);
     const listing = await this.prisma.jobListing.findFirst({
-      where: { id: listingId, status: "PUBLISHED" },
+      where: { id: listingId, status: "PUBLISHED", placementOnly: false },
       include: { applicationQuestions: { orderBy: { position: "asc" } } },
     });
     if (!listing) throw new PrismaJobsError(404, "NOT_FOUND");
@@ -959,7 +974,7 @@ export class PrismaJobsService {
     assertValidId(userId);
     assertValidId(listingId);
     const listing = await this.prisma.jobListing.findFirst({
-      where: { id: listingId, status: "PUBLISHED" },
+      where: { id: listingId, status: "PUBLISHED", placementOnly: false },
       select: { id: true },
     });
     if (!listing) throw new PrismaJobsError(404, "NOT_FOUND");
@@ -1017,7 +1032,7 @@ export class PrismaJobsService {
               status: "PUBLISHED",
               OR: [{ applicationDeadline: null }, { applicationDeadline: { gt: now } }],
             },
-            include: { applicationQuestions: true },
+            include: { applicationQuestions: true, placementEligibility: true },
           });
           if (!listing) throw new PrismaJobsError(404, "NOT_FOUND");
 
@@ -1025,7 +1040,33 @@ export class PrismaJobsService {
             where: { tenantId: listing.organizationId, userId, status: "active" },
             select: { id: true },
           });
-          if (ownMember) throw new PrismaJobsError(403, "OWN_ORGANIZATION_APPLICATION");
+          if (ownMember) {
+            if (!listing.placementOnly) throw new PrismaJobsError(403, "OWN_ORGANIZATION_APPLICATION");
+            const membership = await tx.organizationMembership.findFirst({
+              where: { tenantId: listing.organizationId, userId, status: "active" },
+              include: { roleBindings: { select: { role: true } } },
+            });
+            const student = membership?.roleBindings.some((binding) => binding.role === "STUDENT") ?? false;
+            const profile = await tx.studentAcademicProfile.findUnique({ where: { tenantId_studentId: { tenantId: listing.organizationId, studentId: userId } } });
+            if (!student || !profile) throw new PrismaJobsError(403, "PLACEMENT_PROFILE_REQUIRED");
+            const rule = listing.placementEligibility;
+            if (rule && rule.tenantId !== listing.organizationId) throw new PrismaJobsError(404, "NOT_FOUND");
+            const batchMemberships = await tx.batchMembership.findMany({ where: { tenantId: listing.organizationId, userId, role: "STUDENT" }, include: { batch: { include: { courses: { select: { courseId: true } } } } } });
+            const batchIds = batchMemberships.map((item) => item.batchId);
+            const courseIds = [...new Set(batchMemberships.flatMap((item) => item.batch.courses.map((course) => course.courseId)))];
+            const reasons: string[] = [];
+            if (rule?.graduationYear != null && profile.graduationYear !== rule.graduationYear) reasons.push("Graduation year does not match.");
+            if (rule?.minimumPercentage != null && (profile.percentage == null || profile.percentage < rule.minimumPercentage)) reasons.push(`Minimum percentage is ${rule.minimumPercentage}.`);
+            if (rule?.minimumCgpa != null && (profile.cgpa == null || profile.cgpa < rule.minimumCgpa)) reasons.push(`Minimum CGPA is ${rule.minimumCgpa}.`);
+            if (rule?.maximumBacklogs != null && profile.activeBacklogs > rule.maximumBacklogs) reasons.push(`Maximum active backlogs allowed: ${rule.maximumBacklogs}.`);
+            if (profile.experienceYears < (rule?.minimumExperienceYears ?? 0)) reasons.push(`Minimum experience is ${rule!.minimumExperienceYears} years.`);
+            if (rule?.eligibleBatchIds.length && !rule.eligibleBatchIds.some((id) => batchIds.includes(id))) reasons.push("Your batch is not eligible.");
+            if (rule?.eligibleCourseIds.length && !rule.eligibleCourseIds.some((id) => courseIds.includes(id))) reasons.push("Your course is not eligible.");
+            if (rule?.requiredSkills.length && !rule.requiredSkills.every((skill) => profile.skills.some((own) => own.toLocaleLowerCase() === skill.toLocaleLowerCase()))) reasons.push("Your profile is missing required skills.");
+            if (reasons.length) throw new PrismaJobsError(422, "PLACEMENT_INELIGIBLE");
+          } else if (listing.placementOnly) {
+            throw new PrismaJobsError(403, "PLACEMENT_MEMBERSHIP_REQUIRED");
+          }
 
           const questions = listing.applicationQuestions;
           const supplied = new Map((input.answers ?? []).map((a) => [a.questionId, a.answer]));
@@ -1062,6 +1103,11 @@ export class PrismaJobsService {
                 : {}),
             },
           });
+
+          if (listing.placementOnly) {
+            const linkedDrives = await tx.placementDriveVacancy.findMany({ where: { tenantId: listing.organizationId, listingId: listing.id, drive: { tenantId: listing.organizationId, status: "OPEN" } }, select: { driveId: true } });
+            if (linkedDrives.length) await tx.placementDriveApplication.createMany({ data: linkedDrives.map(({ driveId }) => ({ tenantId: listing.organizationId, driveId, applicationId: created.id })), skipDuplicates: true });
+          }
 
           await tx.jobApplicationEvent.create({
             data: {

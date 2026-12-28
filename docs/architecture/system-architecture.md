@@ -2,7 +2,9 @@
 
 **Current application database:** PostgreSQL through Prisma. MongoDB deployment and query recommendations in this document are historical planning material and are not current runtime dependencies.
 
-**Status:** modular monolith. Identity, organization access, courses, structured curriculum, validated lesson content, and guarded video progress are implemented in the Vite frontend and Express API. AWS S3/CloudFront, Redis/BullMQ workers, FFmpeg, malware scanning, and private asset delivery are target architecture only and are not configured in this repository.
+**Current product-role gap:** The target roles are Platform Admin (separate platform grant), Organization Admin, Student, Instructor, and Placement Coordinator. Legacy Recruiter and Company Admin membership values and job-management authorization remain present in the current runtime for compatibility. They are not part of the target role model and must be retired or replaced before release; do not rewrite legacy memberships automatically.
+
+**Status:** The active modular monolith is a Vite/React frontend and Express API backed by PostgreSQL/Prisma. Runtime routes cover identity, organization administration, batches, courses, assessments, certificates, commerce, community, jobs, placement, subscriptions, and support. AWS S3/CloudFront, Redis/BullMQ workers, FFmpeg, and malware scanning below are historical or future architecture proposals, not configured runtime dependencies. Cloudinary is an optional server-side adapter; private delivery stays disabled until account verification.
 
 ## Architecture principles
 
@@ -14,6 +16,8 @@
 6. Make asynchronous events, retries, idempotency, audit, and observability explicit.
 
 ## Logical architecture
+
+The diagram below is an earlier proposed architecture, not a map of active runtime persistence or provider configuration.
 
 ```text
 Browser (React/Vite)
@@ -40,7 +44,7 @@ Browser (React/Vite)
    S3 private object storage ─ CloudFront signed delivery
 ```
 
-The API and worker can initially share a TypeScript codebase and domain modules while running as separate process types from the same release artifact. This isolates CPU-heavy jobs without creating independently owned microservices. The API remains stateless except for short-lived connections and uses shared external state for horizontal scaling. The initial database target is MongoDB Atlas, in a region selected before production; Atlas is a deployment choice, not a second data model.
+The API currently runs without a separate worker process. Its persistent domain state and authentication sessions use PostgreSQL through Prisma. The later deployment and worker proposals in this document are not release configuration; see [environment and deployment requirements](environment.md).
 
 ## Monorepo target layout
 
@@ -88,7 +92,7 @@ Modules call their own application services and exchange narrow internal contrac
 
 ## Identity, role bundles, and tenant invariants
 
-The role bundles are **STUDENT**, **INSTRUCTOR**, **RECRUITER**, **COMPANY_ADMIN**, **MENTOR**, **ORGANIZATION_ADMIN**, and **PLATFORM_ADMIN**. A global user can have multiple bundles in different organizations and, if needed, multiple bundles in one organization. Organization memberships carry organization-scoped role bindings. Platform grants are separate, explicit, time-bound, and audited; they are never inherited from an organization role. The product-requirements role matrix defines typical capabilities. These bundles expand to permission keys; every action also evaluates actor, tenant, resource relationship/ownership, consent, and resource state.
+The intended role set is **STUDENT**, **INSTRUCTOR**, **PLACEMENT_COORDINATOR**, and **ORGANIZATION_ADMIN**, plus **PLATFORM_ADMIN** as a separate platform grant. Memberships remain organization-scoped and platform grants are explicit, time-bound, and audited. Older Recruiter, Company Admin, and Mentor values may exist in stored records; current legacy Recruiter/Company Admin authorization has not yet been retired. Every action must also evaluate actor, tenant, resource relationship/ownership, consent, and resource state.
 
 Tenant-owned records carry a tenant ID, but clients cannot set it authoritatively. Resolve the active organization from the authenticated principal and membership; for child resources, load the authorized parent and derive the tenant ID from that parent. Verify any child reference belongs to the same tenant and parent before read, write, job enqueue, socket subscription, export, or asset grant. Reject missing or mismatched scope. Platform support access uses a distinct audited policy.
 

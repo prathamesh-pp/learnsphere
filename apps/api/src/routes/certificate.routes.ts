@@ -24,8 +24,8 @@ export function createCertificateRouter(config: AppConfig) {
   auth.post("/instructor/courses/:courseId/certificates/issue", manage, validateBody(certificateIssueSchema), c.issue);
   auth.post("/instructor/courses/:courseId/completions/:studentId/approve", manage, c.approve);
   auth.post("/instructor/courses/:courseId/certificates/:certificateId/revoke", manage, validateBody(certificateRevocationSchema), c.revoke);
-  auth.get("/organizations/:organizationId/certificates", requireOrganizationPermission("organization.read", config), c.organizationOverview);
-  auth.get("/organizations/:organizationId/certificate-history", requireOrganizationPermission("organization.read", config), c.organizationHistory);
+  auth.get("/organizations/:organizationId/certificates", requireOrganizationPermission("organization.certificates.read", config), c.organizationOverview);
+  auth.get("/organizations/:organizationId/certificate-history", requireOrganizationPermission("organization.certificates.read", config), c.organizationHistory);
   auth.put("/organizations/:organizationId/certificate-settings", requireOrganizationPermission("organization.manage", config), validateBody(certificateSettingsSchema), c.organizationSettings);
   router.use("/api/v1", auth);
   return router;

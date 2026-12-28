@@ -1,7 +1,9 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { CourseDifficulty, LessonContentType } from "@lms/shared";
 import { rolesAllow } from "../authorization/organization-policy.js";
+import { hasAssignedBatchCourseAccess } from "../authorization/course-assignment.js";
 import { computeCurrentPricePaise } from "./prisma-commerce.service.js";
+import { PrismaSubscriptionError } from "./prisma-subscription.service.js";
 
 export class PrismaCourseError extends Error {
   constructor(readonly status: 400 | 403 | 404 | 409 | 422, readonly code: string) {
@@ -11,7 +13,7 @@ export class PrismaCourseError extends Error {
 }
 
 export class PrismaCourseService {
-  constructor(private readonly prisma: PrismaClient, private readonly onCompletionChange?: (studentId: string, courseId: string) => Promise<unknown>) {}
+  constructor(private readonly prisma: PrismaClient, private readonly onCompletionChange?: (studentId: string, courseId: string) => Promise<unknown>, private readonly assertCourseEntitlement?: (tx: Prisma.TransactionClient, tenantId: string) => Promise<void>) {}
 
   private encodeCursor(date: Date, id: string) {
     return Buffer.from(JSON.stringify({ createdAt: date.toISOString(), id })).toString("base64url");
@@ -59,6 +61,8 @@ export class PrismaCourseService {
     const OR: Prisma.CourseWhereInput[] = [];
     if (adminTenantIds.length) OR.push({ tenantId: { in: adminTenantIds } });
     if (ownTenantIds.length) OR.push({ tenantId: { in: ownTenantIds }, ownerId: actorId });
+    const assignedTenantIds = memberships.filter((membership) => rolesAllow(membership.roleBindings.map((r) => r.role), "batch.read")).map((m) => m.tenantId);
+    if (assignedTenantIds.length) OR.push({ tenantId: { in: assignedTenantIds }, batchAssignments: { some: { tenantId: { in: assignedTenantIds }, batch: { memberships: { some: { userId: actorId, role: "INSTRUCTOR" } } } } } });
     if (!OR.length) return { items: [], nextCursor: null, hasMore: false };
     const after = this.decodeCursor(cursor);
     const pageSize = Math.min(50, Math.max(1, limit));
@@ -380,7 +384,8 @@ export class PrismaCourseService {
     const roles = membership.roleBindings.map((r) => r.role);
     const canManageAny = rolesAllow(roles, "course.manage");
     const canManageOwn = rolesAllow(roles, "course.manage.own") && course.ownerId === actorId;
-    if (!canManageAny && !canManageOwn) throw new PrismaCourseError(403, "FORBIDDEN");
+    const assignedInstructor = rolesAllow(roles, "batch.read") && await hasAssignedBatchCourseAccess(tx, course.tenantId, course.id, actorId);
+    if (!canManageAny && !canManageOwn && !assignedInstructor) throw new PrismaCourseError(403, "FORBIDDEN");
     return { course, tenantId: course.tenantId };
   }
 
@@ -414,6 +419,8 @@ export class PrismaCourseService {
       const roles = membership.roleBindings.map((r) => r.role);
       if (!rolesAllow(roles, "course.create")) throw new PrismaCourseError(403, "FORBIDDEN");
       if (input.completionPolicy?.requiredSectionIds.length) throw new PrismaCourseError(422, "INVALID_SECTION");
+      try { if (this.assertCourseEntitlement) await this.assertCourseEntitlement(tx, organizationId); }
+      catch (error) { if (error instanceof PrismaSubscriptionError) throw new PrismaCourseError(409, error.code); throw error; }
 
       const pricing = input.pricing;
       const course = await tx.course.create({
@@ -491,6 +498,15 @@ export class PrismaCourseService {
         where: { id: course.id },
         data: { status: "published", publishedAt, mutationVersion: { increment: 1 } },
       });
+      const assignedBatches = await tx.batchCourse.findMany({ where: { tenantId, courseId: course.id }, select: { batchId: true } });
+      const students = assignedBatches.length ? await tx.batchMembership.findMany({ where: { tenantId, batchId: { in: assignedBatches.map((item) => item.batchId) }, role: "STUDENT" }, select: { userId: true } }) : [];
+      for (const student of students) {
+        await tx.enrollment.upsert({
+          where: { tenantId_courseId_studentId: { tenantId, courseId: course.id, studentId: student.userId } },
+          create: { tenantId, courseId: course.id, studentId: student.userId, status: "active", totalLessons: lessonCount, completedLessons: 0, progressPercent: 0 },
+          update: {},
+        });
+      }
       await tx.auditEvent.create({
         data: {
           tenantId,

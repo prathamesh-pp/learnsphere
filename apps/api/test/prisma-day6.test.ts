@@ -19,6 +19,7 @@ test("PrismaOrganizationService acceptInvitation enforces email match, expiry, a
   };
   let accepted = false;
   const fakeTx = {
+    organization: { findFirst: async () => ({ kind: "institution" }) },
     organizationInvitation: {
       findUnique: async () => ({ ...inviteRow }),
       update: async () => ({}),
@@ -65,6 +66,7 @@ test("PrismaOrganizationService acceptInvitation enforces email match, expiry, a
 
 test("PrismaOrganizationService removeMember enforces LAST_OWNER protection", async () => {
   const fakeTx = {
+    organization: { findFirst: async () => ({ kind: "institution" }) },
     organizationMembership: {
       findFirst: async ({ where }: { where: { userId: string } }) =>
         where.userId === "admin-1"

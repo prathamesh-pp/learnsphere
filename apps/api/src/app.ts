@@ -6,7 +6,7 @@ import { createAuthRouter } from "./routes/auth.routes.js";
 import { createAdminUsersRouter, createPublicInvitationRouter } from "./routes/admin-users.routes.js";
 import { csrfProtection, originProtection, resolveOptionalSession } from "./middleware/auth.middleware.js";
 import { isDatabaseReady } from "./config/database.js";
-import type { AppConfig } from "./config/env.js";
+import { allowedWebOrigins, type AppConfig } from "./config/env.js";
 import { createHealthRouter } from "./routes/health.routes.js";
 import type { RequestHandler } from "express";
 import { createOrganizationRouter } from "./routes/organization.routes.js";
@@ -21,6 +21,10 @@ import { openApiDocument } from "./openapi/document.js";
 import { apiDocsHtml } from "./openapi/docs.js";
 import { createCommunityRouter } from "./routes/community.routes.js";
 import { createJobsRouter, createPublicJobsRouter } from "./modules/jobs/jobs.routes.js";
+import { createBatchRouter } from "./routes/batch.routes.js";
+import { createPlacementRouter } from "./routes/placement.routes.js";
+import { createSupportRouter } from "./routes/support.routes.js";
+import { createSubscriptionRouter } from "./routes/subscription.routes.js";
 import type { PrismaIdentityService } from "./services/prisma-identity.service.js";
 import type { PrismaJobsService } from "./services/prisma-jobs.service.js";
 import type { PrismaAdminUsersService } from "./services/prisma-admin-users.service.js";
@@ -45,6 +49,7 @@ export function createApp(config: AppConfig, dependencies: AppDependencies = {
   checkDatabaseReady: isDatabaseReady,
 }) {
   const app = express();
+  app.set("trust proxy", false);
   app.locals.config = config;
   app.locals.jobsService = dependencies.jobsService;
   app.locals.adminUsersService = dependencies.adminUsersService;
@@ -55,7 +60,8 @@ export function createApp(config: AppConfig, dependencies: AppDependencies = {
     next();
   });
   app.use(helmet());
-  app.use(cors({ origin: config.webOrigin, credentials: true }));
+  const corsOrigins = allowedWebOrigins(config);
+  app.use(cors({ origin: (origin, callback) => callback(null, origin && corsOrigins.has(origin) ? origin : false), credentials: true }));
   app.use("/api/v1/payments/webhooks/razorpay", express.raw({ type: "application/json", limit: "256kb" }), createPaymentWebhookRouter(config));
   app.use(express.json({ limit: "1mb", verify: (request, _response, body) => { (request as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(body); } }));
   app.use(originProtection(config));
@@ -72,6 +78,10 @@ export function createApp(config: AppConfig, dependencies: AppDependencies = {
   app.use("/api/v1", createPublicJobsRouter());
   app.use(createPublicCertificateRouter());
   app.use("/api/v1", createOrganizationRouter(config));
+  app.use("/api/v1", createBatchRouter(config));
+  app.use("/api/v1", createPlacementRouter(config));
+  app.use("/api/v1", createSupportRouter(config));
+  app.use("/api/v1", createSubscriptionRouter(config));
   app.use("/api/v1", createAdminUsersRouter(config));
   app.use("/api/v1", createOnboardingRouter(config));
   app.use("/api/v1", createCourseRouter(config));

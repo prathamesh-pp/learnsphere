@@ -2,9 +2,9 @@
 
 **Historical migration record:** The dated status statements below record migration planning checkpoints from 2026-11-30 and 2026-12-15. They are not current runtime status. The current application uses PostgreSQL through Prisma; see [system architecture](system-architecture.md). This inventory is retained as historical mapping and implementation rationale.
 
-**Status:** Phase A complete; Phase B foundation in progress, 2026-11-30. The Prisma schema, generated initial migration, and shared Prisma client are additive foundations only. Runtime services, data import, PostgreSQL integration tests, CI, and production cutover have not been migrated or verified.
+**Status:** Archived planning snapshot. The dated status statements below describe earlier migration checkpoints and are not a current implementation checklist. The application runtime now uses Prisma/PostgreSQL; this file is retained for historical model mapping only. See [system architecture](system-architecture.md), [environment and deployment](environment.md), and the current migrations for release procedures and runtime facts.
 
-## Current milestone checkpoint — 2026-11-30
+## Historical milestone checkpoint — 2026-11-30
 
 - The 58-model Prisma schema and initial SQL migration remain additive. `npm run verify` regenerated Prisma Client successfully; no live PostgreSQL connection was available (no listener on local port 5432), so migration execution and database-backed behavior remain unverified.
 - `getPrismaClient`, `connectPrisma`, `disconnectPrisma`, and `isPrismaReady` are currently isolated helpers. They are **not wired into API startup, readiness, or shutdown**. The API still requires MongoDB and its replica-set/index readiness checks.
@@ -18,7 +18,7 @@
 2. Add PostgreSQL integration tests for that boundary against an isolated database, then port auth middleware/controllers and wire the Prisma connection/readiness/shutdown lifecycle atomically.
 3. Only after successful identity verification, choose and document a deployment/data-import cutover; keep MongoDB as the sole active primary until then.
 
-## Current implementation checkpoint — 2026-12-15
+## Historical implementation checkpoint — 2026-12-15
 
 - Extracted the organization role policy to a persistence-neutral module and removed Prisma service imports from Mongo-backed business services. The remaining imports from `prisma-*` services are database-neutral crypto, email, storage, and payment-provider modules; no Mongoose model/service import remains in those service files.
 - `PrismaJobsService.listListings` now uses the same weighted `simple` tsvector expression as `joblistings_search_idx`, matching title, skills, and description. It ranks by relevance with stable cursor pagination and retains the existing filters. A PostgreSQL integration test covers field matching, ranking, filtering, and pagination; it has not been run against a database.
@@ -29,11 +29,11 @@
 - API unit tests, API typecheck, Prisma generation, and static Prisma schema validation are safe to run without a database. The new PostgreSQL commerce integration test covers failed-payment reservation retention, permission/MFA denial, concurrent release, and audit/counter changes, but has not been run. No migration has been applied.
 - The live API remains MongoDB/Mongoose-backed. PostgreSQL checkout still lacks a completed provider-order creation/association path and a full provider refund initiation path. The current Prisma services are not route-wired; do not cut over runtime, remove Mongo dependencies, or claim feature parity until those paths and domain integration suites are complete.
 
-## Scope and source of truth
+## Historical scope and source snapshot
 
-The current API is an Express modular monolith. Persistence is implemented in `apps/api/src/models`, `apps/api/src/modules/jobs/jobs.model.ts`, `apps/api/src/services`, and `apps/api/src/config/database.ts`; controllers and route modules call those services. The inventory below covers all 46 persisted Mongoose models found in the active API source. It distinguishes deployed models from database-design concepts that are not currently implemented. Existing API DTOs expose ObjectId values as 24-character hexadecimal strings.
+At the time of this inventory, the API was an Express modular monolith backed by Mongoose. The inventory below records the 46 Mongoose models found in that historical source snapshot and distinguishes then-deployed models from database-design concepts. It is not evidence of current active persistence.
 
-The current tree was clean on `main` at `2af3fa771b483e068dfcedeb136cef6d38d828a7` when this inventory began. This repository does not establish whether production MongoDB data exists. Local `.env` files and credentials were not inspected. No source database connection or production-data assertion has been made.
+The historical source tree was clean on `main` at `2af3fa771b483e068dfcedeb136cef6d38d828a7` when this inventory began. This repository does not establish whether production MongoDB data exists. Local `.env` files and credentials were not inspected. No source database connection or production-data assertion was made for that snapshot.
 
 ## ID and migration approach
 

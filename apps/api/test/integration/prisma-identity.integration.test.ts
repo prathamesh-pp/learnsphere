@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { after, test } from "node:test";
+import type { Server } from "node:http";
+import { createApp } from "../../src/app.js";
+import { loadConfig } from "../../src/config/env.js";
 import { createTotp } from "../../src/security/mfa-crypto.js";
 import type { AppConfig } from "../../src/config/env.js";
 import { PrismaIdentityService, PrismaInvalidCredentialsError, PrismaMfaRequiredError } from "../../src/services/prisma-identity.service.js";
@@ -75,6 +79,69 @@ test("Prisma identity registration, login, sessions, CSRF, MFA replay and recove
   assert.ok(await identity.login({ email, password }));
   await identity.revoke(recoveryLogin.session.token);
   assert.equal(await identity.authenticate(recoveryLogin.session.token), undefined);
+});
+
+test("HTTP student registration persists the account and session cookie, verifies it, and accepts the submitted password", async () => {
+  const email = `identity-http-${randomUUID()}@example.test`; createdEmails.add(email);
+  const password = "correct-horse-battery-staple-long";
+  const httpConfig = loadConfig({
+    NODE_ENV: "test",
+    DATABASE_URL: process.env.PG_IDENTITY_TEST_URL,
+    WEB_ORIGIN: "http://localhost:5173",
+    MFA_ENCRYPTION_KEY: Buffer.alloc(32, 23).toString("base64url"),
+  });
+  const httpIdentity = new PrismaIdentityService(prisma, httpConfig);
+  const server = createApp(httpConfig, { checkDatabaseReady: async () => true, identityService: httpIdentity }).listen(0) as Server;
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+
+  try {
+    const registration = await fetch(`http://127.0.0.1:${address.port}/api/v1/auth/register`, {
+      method: "POST",
+      headers: { origin: "http://localhost:5173", "content-type": "application/json" },
+      body: JSON.stringify({ email, displayName: "HTTP Student", password }),
+    });
+    assert.equal(registration.status, 202);
+    assert.deepEqual(await registration.json(), { data: { message: "If the address is eligible, registration has been accepted." } });
+    const setCookie = registration.headers.get("set-cookie") ?? "";
+    assert.match(setCookie, /^learnsphere_session=[A-Za-z0-9_-]{40,64}; Path=\/; HttpOnly; SameSite=Lax; Max-Age=/);
+    const token = setCookie.match(/^learnsphere_session=([A-Za-z0-9_-]{40,64})/)?.[1];
+    assert.ok(token);
+
+    const account = await prisma.user.findUniqueOrThrow({ where: { emailNormalized: email }, include: { credential: true } });
+    assert.equal(account.status, "active");
+    assert.match(account.credential?.passwordHash ?? "", /^\$argon2id\$/);
+    assert.notEqual(account.credential?.passwordHash, password);
+    const persistedSession = await prisma.authSession.findUniqueOrThrow({ where: { tokenHash: sha256(token) } });
+    assert.equal(persistedSession.userId, account.id);
+
+    const currentUser = await fetch(`http://127.0.0.1:${address.port}/api/v1/auth/me`, { headers: { cookie: `learnsphere_session=${token}` } });
+    assert.equal(currentUser.status, 200);
+    const currentUserBody = await currentUser.json() as { data: { user: { id: string; email: string } } };
+    assert.equal(currentUserBody.data.user.id, account.id);
+    assert.equal(currentUserBody.data.user.email, email);
+
+    const login = await httpIdentity.login({ email, password });
+    assert.equal(login.user.id, account.id);
+
+    const duplicate = await fetch(`http://127.0.0.1:${address.port}/api/v1/auth/register`, {
+      method: "POST",
+      headers: { origin: "http://localhost:5173", "content-type": "application/json" },
+      body: JSON.stringify({ email, displayName: "Changed Name", password: "different-new-password-long" }),
+    });
+    assert.equal(duplicate.status, 202);
+    assert.deepEqual(await duplicate.json(), { data: { message: "If the address is eligible, registration has been accepted." } });
+    assert.equal(duplicate.headers.get("set-cookie"), null);
+    const unchanged = await prisma.user.findUniqueOrThrow({ where: { id: account.id }, include: { credential: true } });
+    assert.equal(unchanged.displayName, "HTTP Student");
+    assert.equal(unchanged.credential?.passwordHash, account.credential?.passwordHash);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+      server.closeIdleConnections();
+    });
+  }
 });
 
 test("concurrent normalized registrations preserve the unique account constraint", async () => {

@@ -5,7 +5,7 @@ import { PrismaJobsError, PrismaJobsService } from "../src/services/prisma-jobs.
 
 const ORG_1 = "656565656565656565656501";
 const ORG_2 = "656565656565656565656502";
-const RECRUITER_ID = "656565656565656565656511";
+const COORDINATOR_ID = "656565656565656565656511";
 const CANDIDATE_ID = "656565656565656565656512";
 const OTHER_CANDIDATE_ID = "656565656565656565656513";
 const MODERATOR_ID = "656565656565656565656514";
@@ -16,12 +16,13 @@ const APP_1 = "656565656565656565656531";
 
 function createFakeJobsPrisma() {
   const state = {
+    organizationKind: "institution" as "institution" | "company",
     listings: [
       {
         id: LISTING_PUB,
         organizationId: ORG_1,
-        createdBy: RECRUITER_ID,
-        updatedBy: RECRUITER_ID,
+        createdBy: COORDINATOR_ID,
+        updatedBy: COORDINATOR_ID,
         title: "Backend Engineer",
         description: "Node + PostgreSQL",
         status: "PUBLISHED",
@@ -34,8 +35,8 @@ function createFakeJobsPrisma() {
       {
         id: LISTING_DRAFT,
         organizationId: ORG_1,
-        createdBy: RECRUITER_ID,
-        updatedBy: RECRUITER_ID,
+        createdBy: COORDINATOR_ID,
+        updatedBy: COORDINATOR_ID,
         title: "Draft Role",
         description: "Hidden",
         status: "DRAFT",
@@ -48,8 +49,8 @@ function createFakeJobsPrisma() {
       {
         id: LISTING_PENDING,
         organizationId: ORG_1,
-        createdBy: RECRUITER_ID,
-        updatedBy: RECRUITER_ID,
+        createdBy: COORDINATOR_ID,
+        updatedBy: COORDINATOR_ID,
         title: "Pending Role",
         description: "Needs moderation",
         status: "PENDING_REVIEW",
@@ -74,7 +75,7 @@ function createFakeJobsPrisma() {
     auditActions: [] as string[],
     moderatorHasGrant: true,
     rolesByOrgUser: new Map<string, string[]>([
-      [`${ORG_1}:${RECRUITER_ID}`, ["RECRUITER"]],
+      [`${ORG_1}:${COORDINATOR_ID}`, ["PLACEMENT_COORDINATOR"]],
       [`${ORG_1}:${OTHER_CANDIDATE_ID}`, ["STUDENT"]],
     ]),
   };
@@ -83,8 +84,8 @@ function createFakeJobsPrisma() {
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(fakePrisma),
     organization: {
       findFirst: async (args: { where: { id: string } }) =>
-        args.where.id === ORG_1 ? { id: ORG_1, name: "Acme Corp" } : null,
-      findMany: async () => [{ id: ORG_1, name: "Acme Corp" }],
+        args.where.id === ORG_1 ? { id: ORG_1, name: "Acme Institute", kind: state.organizationKind } : null,
+      findMany: async () => [{ id: ORG_1, name: "Acme Institute", kind: state.organizationKind }],
     },
     organizationMembership: {
       findFirst: async (args: { where: { tenantId: string; userId: string } }) => {
@@ -277,7 +278,7 @@ test("PrismaJobsService enforces public listing visibility and organization perm
   await assert.rejects(
     () =>
       service.createListing(
-        RECRUITER_ID,
+        COORDINATOR_ID,
         ORG_2,
         {
           title: "Cross-org",
@@ -291,9 +292,9 @@ test("PrismaJobsService enforces public listing visibility and organization perm
     (err: unknown) => err instanceof PrismaJobsError && err.status === 404,
   );
 
-  // Authorized recruiter creates draft listing + audit event
+  // Authorized institute Placement Coordinator creates a draft listing + audit event
   const created = await service.createListing(
-    RECRUITER_ID,
+    COORDINATOR_ID,
     ORG_1,
     {
       title: "Frontend Engineer",
@@ -308,7 +309,7 @@ test("PrismaJobsService enforces public listing visibility and organization perm
   assert.ok(state.auditActions.includes("jobs.listing.created"));
 });
 
-test("PrismaJobsService enforces application uniqueness, candidate ownership, recruiter access, and state transitions (mocked PrismaClient)", async () => {
+test("PrismaJobsService enforces application uniqueness, candidate ownership, coordinator access, and state transitions (mocked PrismaClient)", async () => {
   const { prisma, state } = createFakeJobsPrisma();
   const service = new PrismaJobsService(prisma);
 
@@ -337,19 +338,19 @@ test("PrismaJobsService enforces application uniqueness, candidate ownership, re
   const events = await service.getApplicationEvents(CANDIDATE_ID, APP_1);
   assert.equal(events.length, 1);
 
-  // Recruiter lists managed applications
-  const managed = await service.listListingApplications(RECRUITER_ID, ORG_1, LISTING_PUB);
+  // Placement Coordinator lists institute-managed applications
+  const managed = await service.listListingApplications(COORDINATOR_ID, ORG_1, LISTING_PUB);
   assert.equal(managed.length, 1);
 
   // Invalid state transition rejected (SUBMITTED -> HIRED)
   await assert.rejects(
-    () => service.updateApplicationStatus(RECRUITER_ID, ORG_1, APP_1, { status: "HIRED", version: 0 }, "req-7"),
+    () => service.updateApplicationStatus(COORDINATOR_ID, ORG_1, APP_1, { status: "HIRED", version: 0 }, "req-7"),
     (err: unknown) => err instanceof PrismaJobsError && err.status === 409 && err.code === "INVALID_APPLICATION_TRANSITION",
   );
 
   // Valid transition SUBMITTED -> UNDER_REVIEW increments version & records audit event
   const updated = await service.updateApplicationStatus(
-    RECRUITER_ID,
+    COORDINATOR_ID,
     ORG_1,
     APP_1,
     { status: "UNDER_REVIEW", version: 0 },
@@ -358,6 +359,20 @@ test("PrismaJobsService enforces application uniqueness, candidate ownership, re
   assert.equal(updated.status, "UNDER_REVIEW");
   assert.equal(updated.version, 1);
   assert.ok(state.auditActions.includes("jobs.application.status_changed"));
+});
+
+test("legacy company Recruiter membership cannot manage company job listings", async () => {
+  const { prisma, state } = createFakeJobsPrisma();
+  state.organizationKind = "company";
+  state.rolesByOrgUser.set(`${ORG_1}:${COORDINATOR_ID}`, ["RECRUITER"]);
+  const service = new PrismaJobsService(prisma);
+  await assert.rejects(
+    service.createListing(COORDINATOR_ID, ORG_1, {
+      title: "Legacy company role", description: "No active recruiter management", employmentType: "full_time", opportunityType: "JOB", workMode: "remote",
+    }, "req-legacy-company"),
+    (error: unknown) => error instanceof PrismaJobsError && error.status === 404 && error.code === "NOT_FOUND",
+  );
+  assert.equal(state.listings.length, 3);
 });
 
 test("PrismaJobsService enforces saved-job uniqueness and platform moderation authorization (mocked PrismaClient)", async () => {

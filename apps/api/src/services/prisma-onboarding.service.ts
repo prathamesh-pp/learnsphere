@@ -6,7 +6,7 @@ export class PrismaOnboardingError extends Error {
 }
 
 type RequestDetails = Record<string, unknown>;
-const roleForType: Partial<Record<OnboardingRequestType, OrganizationRole>> = { INSTRUCTOR: "INSTRUCTOR", RECRUITER: "RECRUITER" };
+const roleForType: Partial<Record<OnboardingRequestType, OrganizationRole>> = { INSTRUCTOR: "INSTRUCTOR" };
 
 export class PrismaOnboardingService {
   constructor(private readonly prisma: PrismaClient) {}
@@ -15,17 +15,14 @@ export class PrismaOnboardingService {
     if (type === "ORGANIZATION") {
       const name = text(details.name, 2, 120); const slug = text(details.slug, 3, 80)?.toLowerCase();
       const kind = details.kind;
-      if (!name || !slug || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || (kind !== "company" && kind !== "institution" && kind !== "program")) throw new PrismaOnboardingError(422, "VALIDATION_ERROR");
+      if (!name || !slug || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || (kind !== "institution" && kind !== "program")) throw new PrismaOnboardingError(422, "VALIDATION_ERROR");
       details = { name, slug, kind, description: text(details.description, 0, 1000) };
     } else if (type === "INSTRUCTOR") {
       const organizationName = text(details.organizationName, 2, 120); const profile = text(details.profile, 20, 4000);
       if (!organizationName || !profile) throw new PrismaOnboardingError(422, "VALIDATION_ERROR");
       details = { organizationName, profile };
     } else {
-      const companyName = text(details.companyName, 2, 120); const position = text(details.position, 2, 120);
-      const purpose = text(details.purpose, 20, 3000); const companyWebsite = optionalHttpsUrl(details.companyWebsite);
-      if (!companyName || !position || !purpose || companyWebsite === false) throw new PrismaOnboardingError(422, "VALIDATION_ERROR");
-      details = { companyName, position, purpose, ...(companyWebsite ? { companyWebsite } : {}) };
+      throw new PrismaOnboardingError(422, "ROLE_NOT_ASSIGNABLE");
     }
     return this.prisma.$transaction(async (tx) => {
       const account = await tx.user.findFirst({ where: { id: userId, status: "active" }, select: { id: true } });
@@ -49,9 +46,9 @@ export class PrismaOnboardingService {
   async pending() {
     const rows = await this.prisma.onboardingRequest.findMany({ where: { status: "PENDING" }, include: { applicant: { select: { id: true, emailNormalized: true, displayName: true } } }, orderBy: { submittedAt: "asc" }, take: 100 });
     return Promise.all(rows.map(async ({ applicant, ...row }) => {
-      const details = row.details as { organizationName?: string; companyName?: string };
-      const expectedName = row.type === "INSTRUCTOR" ? details.organizationName : row.type === "RECRUITER" ? details.companyName : undefined;
-      const organizations = expectedName ? await this.prisma.organization.findMany({ where: { name: { equals: expectedName, mode: "insensitive" }, status: "active", ...(row.type === "RECRUITER" ? { kind: "company" as const } : {}) }, select: { id: true, name: true, kind: true }, take: 10 }) : [];
+      const details = row.details as { organizationName?: string };
+      const expectedName = row.type === "INSTRUCTOR" ? details.organizationName : undefined;
+      const organizations = expectedName ? await this.prisma.organization.findMany({ where: { name: { equals: expectedName, mode: "insensitive" }, status: "active", kind: { not: "company" } }, select: { id: true, name: true, kind: true }, take: 10 }) : [];
       return { ...this.publicRequest(row), applicant, organizations };
     }));
   }
@@ -63,17 +60,19 @@ export class PrismaOnboardingService {
       const now = new Date();
       let organizationId: string | null = null;
       if (decision === "APPROVED") {
+        if (request.type === "RECRUITER") throw new PrismaOnboardingError(422, "ROLE_NOT_ASSIGNABLE");
         if (request.type === "ORGANIZATION") {
-          const details = request.details as { name: string; slug: string; kind: "company" | "institution" | "program" };
+          const details = request.details as { name: string; slug: string; kind: "institution" | "program" | "company" };
+          if (details.kind !== "institution" && details.kind !== "program") throw new PrismaOnboardingError(422, "ROLE_NOT_ASSIGNABLE");
           const organization = await tx.organization.create({ data: { name: details.name, slug: details.slug, kind: details.kind, status: "active", settings: {}, createdBy: request.userId } });
           organizationId = organization.id;
-          await tx.organizationMembership.create({ data: { tenantId: organization.id, userId: request.userId, status: "active", invitedBy: reviewerId, roleBindings: { create: [{ role: details.kind === "company" ? "COMPANY_ADMIN" : "ORGANIZATION_ADMIN" }] } } });
+          await tx.organizationMembership.create({ data: { tenantId: organization.id, userId: request.userId, status: "active", invitedBy: reviewerId, roleBindings: { create: [{ role: "ORGANIZATION_ADMIN" }] } } });
         } else {
           const organization = input.organizationId ? await tx.organization.findFirst({ where: { id: input.organizationId, status: "active" } }) : null;
-          const details = request.details as { organizationName: string; companyName?: string };
-          const expectedName = request.type === "INSTRUCTOR" ? details.organizationName : details.companyName;
+          const details = request.details as { organizationName: string };
+          const expectedName = details.organizationName;
           const role = roleForType[request.type];
-          if (!organization || !role || organization.name.toLocaleLowerCase() !== expectedName?.toLocaleLowerCase() || (role === "RECRUITER" && organization.kind !== "company")) throw new PrismaOnboardingError(422, "ORGANIZATION_MATCH_REQUIRED");
+          if (!organization || organization.kind === "company" || !role || organization.name.toLocaleLowerCase() !== expectedName.toLocaleLowerCase()) throw new PrismaOnboardingError(422, "ORGANIZATION_MATCH_REQUIRED");
           organizationId = organization.id;
           const membership = await tx.organizationMembership.findUnique({ where: { tenantId_userId: { tenantId: organization.id, userId: request.userId } }, include: { roleBindings: { select: { role: true } } } });
           if (membership?.status === "suspended") throw new PrismaOnboardingError(409, "MEMBERSHIP_SUSPENDED");

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
-import { INSTRUCTOR_ROLES, RECRUITMENT_ROLES } from "@lms/shared";
+import { INSTRUCTOR_ROLES } from "@lms/shared";
 import {
   useCurrentUserQuery,
   useLogoutMutation,
@@ -8,7 +8,7 @@ import {
   useSocialNotificationsQuery,
 } from "../services/api";
 
-export type WorkspaceRole = "STUDENT" | "INSTRUCTOR" | "RECRUITER" | "ORGANIZATION_ADMIN" | "PLATFORM_ADMIN";
+export type WorkspaceRole = "STUDENT" | "INSTRUCTOR" | "PLACEMENT_COORDINATOR" | "ORGANIZATION_ADMIN" | "PLATFORM_ADMIN";
 
 interface NavItem {
   label: string;
@@ -26,7 +26,7 @@ interface NavGroup {
 export function detectWorkspace(pathname: string, available: WorkspaceRole[]): WorkspaceRole {
   if (pathname.startsWith("/admin") && available.includes("PLATFORM_ADMIN")) return "PLATFORM_ADMIN";
   if (pathname.startsWith("/org") && available.includes("ORGANIZATION_ADMIN")) return "ORGANIZATION_ADMIN";
-  if (pathname.startsWith("/recruiter") && available.includes("RECRUITER")) return "RECRUITER";
+  if (pathname === "/placement" && available.includes("PLACEMENT_COORDINATOR")) return "PLACEMENT_COORDINATOR";
   if (pathname.startsWith("/teach") && available.includes("INSTRUCTOR")) return "INSTRUCTOR";
   return "STUDENT";
 }
@@ -53,9 +53,9 @@ export function WorkspaceSidebar({
   const orgList = orgs.data?.data.organizations ?? [];
   const platformPerms = user.platformPermissions ?? [];
 
-  const canTeach = orgList.some((o) => o.roles.some((r) => INSTRUCTOR_ROLES.includes(r)));
-  const canRecruit = orgList.some((o) => o.roles.some((r) => RECRUITMENT_ROLES.includes(r)));
-  const canOrgAdmin = orgList.some((o) => o.roles.some((r) => r === "ORGANIZATION_ADMIN" || r === "COMPANY_ADMIN"));
+  const canTeach = orgList.some((o) => o.kind !== "company" && o.roles.some((r) => INSTRUCTOR_ROLES.includes(r)));
+  const canPlace = orgList.some((o) => o.kind === "institution" && o.roles.some((r) => r === "PLACEMENT_COORDINATOR" || r === "ORGANIZATION_ADMIN"));
+  const canOrgAdmin = orgList.some((o) => o.kind !== "company" && o.roles.includes("ORGANIZATION_ADMIN"));
   const canPlatformAdmin =
     platformPerms.includes("users.manage") ||
     platformPerms.includes("jobs.listing.moderate") ||
@@ -63,7 +63,7 @@ export function WorkspaceSidebar({
 
   const available: WorkspaceRole[] = ["STUDENT"];
   if (canTeach) available.push("INSTRUCTOR");
-  if (canRecruit) available.push("RECRUITER");
+  if (canPlace) available.push("PLACEMENT_COORDINATOR");
   if (canOrgAdmin) available.push("ORGANIZATION_ADMIN");
   if (canPlatformAdmin) available.push("PLATFORM_ADMIN");
 
@@ -73,7 +73,7 @@ export function WorkspaceSidebar({
   const workspaceRoutes: Record<WorkspaceRole, { label: string; to: string }> = {
     STUDENT: { label: "Student", to: "/dashboard?workspace=student" },
     INSTRUCTOR: { label: "Instructor", to: "/teach" },
-    RECRUITER: { label: "Recruiter", to: "/recruiter" },
+    PLACEMENT_COORDINATOR: { label: "Placement Coordinator", to: "/placement" },
     ORGANIZATION_ADMIN: { label: "Organization Admin", to: "/org" },
     PLATFORM_ADMIN: { label: "Platform Admin", to: "/admin/users" },
   };
@@ -94,6 +94,7 @@ export function WorkspaceSidebar({
       {
         heading: "Career & Orders",
         items: [
+          { label: "Institute placements", to: "/placement/student", icon: "🎓" },
           { label: "Job board", to: "/jobs", icon: "◈" },
           { label: "My applications", to: "/applications", icon: "✎" },
           { label: "Saved jobs", to: "/jobs/saved", icon: "★" },
@@ -130,19 +131,23 @@ export function WorkspaceSidebar({
         ],
       },
     ],
-    RECRUITER: [
+    PLACEMENT_COORDINATOR: [
       {
-        heading: "Recruitment",
+        heading: "Placements",
         items: [
-          { label: "Overview & jobs", to: "/recruiter", icon: "◫", end: true },
-          { label: "Interviews", to: "/recruiter/interviews", icon: "◷" },
-          { label: "Public job board", to: "/jobs", icon: "⌕" },
+          { label: "Overview", to: "/placement", icon: "◫", end: true },
+          { label: "Companies", to: "/placement?tab=companies", icon: "▣" },
+          { label: "Vacancies", to: "/placement?tab=vacancies", icon: "◈" },
+          { label: "Placement drives", to: "/placement?tab=drives", icon: "⚑" },
+          { label: "Eligible students", to: "/placement?tab=students", icon: "👥" },
+          { label: "Applications", to: "/placement?tab=applications", icon: "✎" },
+          { label: "Interviews", to: "/placement?tab=interviews", icon: "◷" },
+          { label: "Reports", to: "/placement?tab=reports", icon: "▤" },
         ],
       },
       {
-        heading: "Community & Account",
+        heading: "Account",
         items: [
-          { label: "Community", to: "/community", icon: "◎" },
           { label: "Notifications", to: "/community?tab=notifications", icon: "🔔", badge: unreadCount },
           { label: "Account security", to: "/settings/security", icon: "⚙" },
         ],
@@ -156,6 +161,7 @@ export function WorkspaceSidebar({
           { label: "Members & roles", to: "/org?tab=members", icon: "👥" },
           { label: "Invitations", to: "/org?tab=invite", icon: "✉" },
           { label: "Courses", to: "/org?tab=courses", icon: "▤" },
+          { label: "Placements", to: "/org?tab=placements", icon: "🎓" },
           { label: "Settings", to: "/org?tab=settings", icon: "⚙" },
         ],
       },
@@ -163,7 +169,6 @@ export function WorkspaceSidebar({
         heading: "Connected Workspaces",
         items: [
           ...(canTeach ? [{ label: "Instructor studio", to: "/teach", icon: "✎" }] : []),
-          ...(canRecruit ? [{ label: "Recruiter hub", to: "/recruiter", icon: "◈" }] : []),
           { label: "Notifications", to: "/community?tab=notifications", icon: "🔔", badge: unreadCount },
         ],
       },
@@ -177,7 +182,6 @@ export function WorkspaceSidebar({
                 { label: "Overview", to: "/admin/users", icon: "◫", end: true },
                 { label: "Users & students", to: "/admin/users?tab=users", icon: "👥" },
                 { label: "Instructors", to: "/admin/users?tab=instructors", icon: "✎" },
-                { label: "Recruiters", to: "/admin/users?tab=recruiters", icon: "◈" },
                 { label: "Organizations", to: "/admin/users?tab=organizations", icon: "▣" },
                 { label: "Invitations", to: "/admin/users?tab=invitations", icon: "✉" },
                 { label: "Courses", to: "/admin/users?tab=courses", icon: "▤" },
@@ -185,6 +189,7 @@ export function WorkspaceSidebar({
                 { label: "Audit logs", to: "/admin/users?tab=audit", icon: "☰" },
               ]
             : []),
+          ...(platformPerms.includes("users.manage") ? [{ label: "Plans & subscriptions", to: "/admin/plans", icon: "$" }] : []),
           ...(platformPerms.includes("jobs.listing.moderate")
             ? [{ label: "Job moderation", to: "/admin/jobs", icon: "⚑" }]
             : []),
@@ -203,7 +208,7 @@ export function WorkspaceSidebar({
     ],
   };
 
-  const groups = groupsByRole[activeWorkspace];
+  const groups = [...groupsByRole[activeWorkspace], { heading: "Help", items: [{ label: platformPerms.includes("users.manage") ? "Support queue" : "Help & support", to: "/support", icon: "?" }] }];
 
   async function handleLogout() {
     const res = await logout();

@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { Readable } from "node:stream";
 import { rolesAllow } from "../authorization/organization-policy.js";
+import { hasAssignedBatchCourseAccess } from "../authorization/course-assignment.js";
 import {
   getPrivateAssetStorage,
   newCloudinaryPublicId,
@@ -9,6 +10,7 @@ import {
   type ProviderAsset,
 } from "./private-asset-storage.service.js";
 import { maxMediaBytes } from "../validators/media.validators.js";
+import { PrismaSubscriptionError } from "./prisma-subscription.service.js";
 
 export type MediaPurposeType = "video" | "document" | "resource" | "assignment";
 export type MediaDisposition = "inline" | "attachment";
@@ -103,6 +105,7 @@ export class PrismaMediaService {
   constructor(
     private readonly prisma: PrismaClient,
     private readonly storageProvider?: PrivateAssetStorageProvider,
+    private readonly assertStorageEntitlement?: (tx: Prisma.TransactionClient, tenantId: string, requestedBytes: number) => Promise<void>,
   ) {}
 
   private storage(): PrivateAssetStorageProvider {
@@ -125,7 +128,8 @@ export class PrismaMediaService {
     const roles = membership.roleBindings.map((r) => r.role);
     const canManageAny = rolesAllow(roles, "course.manage");
     const canManageOwn = course.ownerId === actorId && rolesAllow(roles, "course.manage.own");
-    if (!canManageAny && !canManageOwn) throw new PrismaMediaError(403, "FORBIDDEN");
+    const assignedInstructor = rolesAllow(roles, "batch.read") && await hasAssignedBatchCourseAccess(tx, tenantId, course.id, actorId);
+    if (!canManageAny && !canManageOwn && !assignedInstructor) throw new PrismaMediaError(403, "FORBIDDEN");
 
     const locked = await tx.course.updateMany({
       where: { id: course.id, tenantId, status: "draft" },
@@ -169,6 +173,8 @@ export class PrismaMediaService {
         if (!lesson || lesson.contentType !== input.purpose) {
           throw new PrismaMediaError(404, "NOT_FOUND");
         }
+        try { if (this.assertStorageEntitlement) await this.assertStorageEntitlement(tx, tenantId, input.sizeBytes); }
+        catch (error) { if (error instanceof PrismaSubscriptionError) throw new PrismaMediaError(409, error.code); throw error; }
 
         const fixedPublicId = newCloudinaryPublicId(tenantId, course.id, lesson.id);
         const intent = await tx.mediaUploadIntent.create({
@@ -236,6 +242,8 @@ export class PrismaMediaService {
       if (!enrollment) throw new PrismaMediaError(404, "NOT_FOUND");
       const membership = await tx.organizationMembership.findFirst({ where: { tenantId: attempt.tenantId, userId: actorId, status: "active", organization: { status: "active" } }, include: { roleBindings: { select: { role: true } } } });
       if (!membership || !membership.roleBindings.some((r) => r.role === "STUDENT") || !rolesAllow(membership.roleBindings.map((r) => r.role), "course.read")) throw new PrismaMediaError(404, "NOT_FOUND");
+      try { if (this.assertStorageEntitlement) await this.assertStorageEntitlement(tx, attempt.tenantId, input.sizeBytes); }
+      catch (error) { if (error instanceof PrismaSubscriptionError) throw new PrismaMediaError(409, error.code); throw error; }
       const count = await tx.mediaAsset.count({ where: { assessmentAttemptId: attemptId, state: "ready" } });
       const pending = await tx.mediaUploadIntent.count({ where: { assessmentAttemptId: attemptId, uploaderId: actorId, state: "pending", expiresAt: { gt: new Date() } } });
       if (count + pending >= 5) throw new PrismaMediaError(409, "ATTACHMENT_LIMIT_REACHED");
@@ -516,7 +524,9 @@ export class PrismaMediaService {
     const attempt = asset.assessmentAttempt;
     if (attempt.studentId !== actorId) {
       const membership = await this.prisma.organizationMembership.findFirst({ where: { tenantId: attempt.tenantId, userId: actorId, status: "active", organization: { status: "active" } }, include: { roleBindings: { select: { role: true } } } });
-      if (!membership || !rolesAllow(membership.roleBindings.map((r) => r.role), "course.manage") && !(attempt.assessment.course.ownerId === actorId && rolesAllow(membership.roleBindings.map((r) => r.role), "course.manage.own"))) throw new PrismaMediaError(404, "NOT_FOUND");
+      const roles = membership?.roleBindings.map((r) => r.role) ?? [];
+      const assigned = membership && rolesAllow(roles, "batch.read") && await this.prisma.$transaction((tx) => hasAssignedBatchCourseAccess(tx, attempt.tenantId, attempt.courseId, actorId));
+      if (!membership || !rolesAllow(roles, "course.manage") && !(attempt.assessment.course.ownerId === actorId && rolesAllow(roles, "course.manage.own")) && !assigned) throw new PrismaMediaError(404, "NOT_FOUND");
     }
     return this.storage().createDownloadGrant({ publicId: asset.publicId, format: asset.format, resourceType: asset.resourceType as "video" | "raw", disposition });
   }
@@ -642,7 +652,8 @@ export class PrismaMediaService {
     const roles = membership.roleBindings.map((r) => r.role);
     const isManager =
       rolesAllow(roles, "course.manage") ||
-      (course.ownerId === actorId && rolesAllow(roles, "course.manage.own"));
+      (course.ownerId === actorId && rolesAllow(roles, "course.manage.own")) ||
+      (rolesAllow(roles, "batch.read") && await this.prisma.$transaction((tx) => hasAssignedBatchCourseAccess(tx, course.tenantId!, course.id, actorId)));
 
     if (!isManager) {
       if (course.status !== "published" || !rolesAllow(roles, "course.read")) {

@@ -15,6 +15,12 @@ const LOCAL_WALKTHROUGH_ADMIN = Object.freeze({
   organizationId: "c90a5cb4c717e0ceff35bfd1",
   organizationName: "LearnSphere Local Walkthrough 58d36115c2",
 });
+export const LOCAL_DEMO_ACCOUNT_TARGETS = Object.freeze([
+  { email: "ba-student-1dc913@example.test", role: "STUDENT" },
+  { email: "ba-instructor-1dc913@example.test", role: "INSTRUCTOR" },
+  { email: "ba-orgadmin-1dc913@example.test", role: "ORGANIZATION_ADMIN" },
+  { email: "ba-coord-1dc913@example.test", role: "PLACEMENT_COORDINATOR" },
+] as const);
 export class PrismaInvalidCredentialsError extends Error { constructor() { super(IDENTITY_ERROR); this.name = "PrismaInvalidCredentialsError"; } }
 export class PrismaMfaRequiredError extends Error { constructor() { super("Multi-factor authentication is enabled. Enter an authenticator or recovery code."); this.name = "PrismaMfaRequiredError"; } }
 export class PrismaMfaSetupRequiredError extends Error { constructor() { super("Multi-factor authentication must be enabled for this privileged account."); this.name = "PrismaMfaSetupRequiredError"; } }
@@ -30,14 +36,19 @@ type LoginResult = { user: { id: string; email: string; displayName: string }; s
 export class PrismaIdentityService {
   constructor(private readonly prisma: PrismaClient, private readonly config: AppConfig) {}
 
-  async register(input: { email: string; displayName: string; password: string }): Promise<void> {
+  async register(input: { email: string; displayName: string; password: string }): Promise<{ token: string; expiresAt: Date } | undefined> {
     const emailNormalized = input.email.trim().toLowerCase(); const passwordHash = await hashPassword(input.password);
     try {
-      await this.prisma.$transaction(async (tx) => {
-        await tx.user.create({ data: { emailNormalized, displayName: input.displayName.trim(), status: "active", credential: { create: { passwordHash, passwordChangedAt: new Date(), mfaEnabled: false, recoveryCodeHashes: [] } } } });
+      return await this.prisma.$transaction(async (tx) => {
+        const user = await tx.user.create({
+          data: { emailNormalized, displayName: input.displayName.trim(), status: "active", credential: { create: { passwordHash, passwordChangedAt: new Date(), mfaEnabled: false, recoveryCodeHashes: [] } } },
+          select: { id: true },
+        });
+        const session = await createSession(tx, user.id, this.config.sessionIdleTimeoutSeconds, this.config.sessionAbsoluteTimeoutSeconds, this.config.mfaEncryptionKey);
+        return { token: session.token, expiresAt: session.expiresAt };
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
-      if (isPrismaCode(error, "P2002")) return; // Preserve non-enumerating registration behavior.
+      if (isPrismaCode(error, "P2002")) return undefined; // Preserve non-enumerating registration behavior.
       throw new PrismaIdentityUnavailableError();
     }
   }
@@ -280,11 +291,67 @@ export class PrismaIdentityService {
     const [grant, membership] = await Promise.all([
       this.prisma.platformGrant.findFirst({ where: { userId, roleKey: "PLATFORM_ADMIN", revokedAt: null, startsAt: { lte: now }, expiresAt: { gt: now } }, select: { id: true } }),
       this.prisma.organizationMembership.findFirst({
-        where: { userId, status: "active", organization: { status: "active" }, roleBindings: { some: { role: { in: ["COMPANY_ADMIN", "ORGANIZATION_ADMIN"] } } } },
+        where: { userId, status: "active", organization: { status: "active", kind: { not: "company" } }, roleBindings: { some: { role: "ORGANIZATION_ADMIN" } } },
         select: { id: true },
       }),
     ]).catch(() => { throw new PrismaIdentityUnavailableError(); });
     return Boolean(grant || membership);
+  }
+
+  async recoverLocalDemoAccountPasswords(input: readonly { email: string; password: string }[]): Promise<string[]> {
+    assertLocalDemoRecoveryTarget(this.config.nodeEnv, this.config.databaseUrl);
+    if (input.length !== LOCAL_DEMO_ACCOUNT_TARGETS.length || new Set(input.map(({ email }) => email)).size !== LOCAL_DEMO_ACCOUNT_TARGETS.length || new Set(input.map(({ password }) => password)).size !== LOCAL_DEMO_ACCOUNT_TARGETS.length || input.some(({ password }) => password.length < 32 || password.length > 128)) {
+      throw new PrismaDevelopmentRecoveryError("RECOVERY_TARGET_INVALID");
+    }
+    const supplied = new Map(input.map(({ email, password }) => [email, password]));
+    if (LOCAL_DEMO_ACCOUNT_TARGETS.some(({ email }) => !supplied.has(email)) || input.some(({ email }) => !LOCAL_DEMO_ACCOUNT_TARGETS.some((target) => target.email === email))) {
+      throw new PrismaDevelopmentRecoveryError("RECOVERY_TARGET_INVALID");
+    }
+
+    const passwordHashes = new Map(await Promise.all(LOCAL_DEMO_ACCOUNT_TARGETS.map(async ({ email }) => [email, await hashPassword(supplied.get(email)!)] as const)));
+    return this.prisma.$transaction(async (tx) => {
+      const identity = await tx.$queryRaw<Array<{
+        database: string; role: string; host: string | null; port: number | null;
+        isSuperuser: boolean; canCreateDb: boolean; canCreateRole: boolean; canReplicate: boolean;
+        canBypassRls: boolean; canConnect: boolean; canUsePublic: boolean;
+      }>>`SELECT current_database() AS database, current_user AS role, host(inet_server_addr()) AS host, inet_server_port() AS port, r.rolsuper AS "isSuperuser", r.rolcreatedb AS "canCreateDb", r.rolcreaterole AS "canCreateRole", r.rolreplication AS "canReplicate", r.rolbypassrls AS "canBypassRls", has_database_privilege(current_user, current_database(), 'CONNECT') AS "canConnect", has_schema_privilege(current_user, 'public', 'USAGE') AS "canUsePublic" FROM pg_roles r WHERE r.rolname = current_user`;
+      const database = identity[0];
+      if (!database || database.database !== "learnsphere_identity_test" || database.role !== "learnsphere_test" || database.host !== "127.0.0.1" || String(database.port) !== "5433" || database.isSuperuser || database.canCreateDb || database.canCreateRole || database.canReplicate || database.canBypassRls || !database.canConnect || !database.canUsePublic) {
+        throw new PrismaDevelopmentRecoveryError("DATABASE_TARGET_REJECTED");
+      }
+
+      const users = await tx.user.findMany({
+        where: { emailNormalized: { in: LOCAL_DEMO_ACCOUNT_TARGETS.map(({ email }) => email) } },
+        select: {
+          id: true,
+          emailNormalized: true,
+          status: true,
+          credential: { select: { id: true } },
+          memberships: {
+            where: { status: "active", organization: { status: "active" } },
+            select: { organization: { select: { kind: true } }, roleBindings: { select: { role: true } } },
+          },
+        },
+      });
+      if (users.length !== LOCAL_DEMO_ACCOUNT_TARGETS.length) throw new PrismaDevelopmentRecoveryError("RECOVERY_TARGET_INVALID");
+      const byEmail = new Map(users.map((user) => [user.emailNormalized, user]));
+      for (const target of LOCAL_DEMO_ACCOUNT_TARGETS) {
+        const user = byEmail.get(target.email);
+        const correctlyScoped = user?.memberships.some((membership) => membership.organization.kind === "institution" && membership.roleBindings.some(({ role }) => role === target.role));
+        if (!user || user.status !== "active" || !user.credential || !correctlyScoped) throw new PrismaDevelopmentRecoveryError("RECOVERY_SCOPE_UNSAFE");
+      }
+
+      const changedAt = new Date();
+      for (const { email } of LOCAL_DEMO_ACCOUNT_TARGETS) {
+        const user = byEmail.get(email)!;
+        const updated = await tx.userCredential.updateMany({
+          where: { id: user.credential!.id, userId: user.id },
+          data: { passwordHash: passwordHashes.get(email)!, passwordChangedAt: changedAt },
+        });
+        if (updated.count !== 1) throw new PrismaDevelopmentRecoveryError("RECOVERY_SCOPE_UNSAFE");
+      }
+      return LOCAL_DEMO_ACCOUNT_TARGETS.map(({ email }) => email);
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
   async recoverLocalOrganizationAdminAccess(input: { newPassword: string; requestId: string }): Promise<{ userId: string; organizationId: string; roles: string[]; sessionsRevoked: number; mfaReset: boolean }> {
@@ -303,17 +370,17 @@ export class PrismaIdentityService {
     }
     const passwordHash = await hashPassword(input.newPassword);
     return this.prisma.$transaction(async (tx) => {
-      const organization = await tx.organization.findFirst({ where: { id: LOCAL_WALKTHROUGH_ADMIN.organizationId, name: LOCAL_WALKTHROUGH_ADMIN.organizationName, status: "active" }, select: { id: true, name: true } });
+      const organization = await tx.organization.findFirst({ where: { id: LOCAL_WALKTHROUGH_ADMIN.organizationId, name: LOCAL_WALKTHROUGH_ADMIN.organizationName, status: "active", kind: { not: "company" } }, select: { id: true, name: true } });
       const user = await tx.user.findFirst({ where: { id: LOCAL_WALKTHROUGH_ADMIN.userId, emailNormalized: LOCAL_WALKTHROUGH_ADMIN.email }, include: { credential: true } });
       if (!organization || !user || user.status !== "active" || !user.credential) throw new PrismaDevelopmentRecoveryError("RECOVERY_TARGET_INVALID");
       const [memberships, platformGrant] = await Promise.all([
-        tx.organizationMembership.findMany({ where: { userId: user.id, status: "active", organization: { status: "active" } }, include: { organization: { select: { id: true, name: true } }, roleBindings: { select: { role: true } } } }),
+        tx.organizationMembership.findMany({ where: { userId: user.id, status: "active", organization: { status: "active" } }, include: { organization: { select: { id: true, name: true, kind: true } }, roleBindings: { select: { role: true } } } }),
         tx.platformGrant.findFirst({ where: { userId: user.id, roleKey: "PLATFORM_ADMIN", revokedAt: null, startsAt: { lte: new Date() }, expiresAt: { gt: new Date() } }, select: { id: true } }),
       ]);
       const target = memberships.find((membership) => membership.organization.id === organization.id && membership.organization.name === LOCAL_WALKTHROUGH_ADMIN.organizationName);
-      const adminMemberships = memberships.filter((membership) => membership.roleBindings.some(({ role }) => role === "ORGANIZATION_ADMIN" || role === "COMPANY_ADMIN"));
+      const adminMemberships = memberships.filter((membership) => membership.organization.kind !== "company" && membership.roleBindings.some(({ role }) => role === "ORGANIZATION_ADMIN"));
       const roles = target?.roleBindings.map(({ role }) => role) ?? [];
-      if (!target || !roles.some((role) => role === "ORGANIZATION_ADMIN" || role === "COMPANY_ADMIN")) throw new PrismaDevelopmentRecoveryError("RECOVERY_TARGET_INVALID");
+      if (!target || target.organization.kind === "company" || !roles.includes("ORGANIZATION_ADMIN")) throw new PrismaDevelopmentRecoveryError("RECOVERY_TARGET_INVALID");
       if (platformGrant || adminMemberships.length !== 1 || adminMemberships[0]?.id !== target.id) throw new PrismaDevelopmentRecoveryError("RECOVERY_SCOPE_UNSAFE");
 
       const changed = await tx.userCredential.updateMany({
@@ -347,7 +414,7 @@ export class PrismaIdentityService {
       const [grant, privilegedMembership] = await Promise.all([
         tx.platformGrant.findFirst({ where: { userId, roleKey: "PLATFORM_ADMIN", revokedAt: null, startsAt: { lte: now }, expiresAt: { gt: now } }, select: { id: true } }),
         tx.organizationMembership.findFirst({
-          where: { userId, status: "active", organization: { status: "active" }, roleBindings: { some: { role: { in: ["COMPANY_ADMIN", "ORGANIZATION_ADMIN"] } } } },
+          where: { userId, status: "active", organization: { status: "active", kind: { not: "company" } }, roleBindings: { some: { role: "ORGANIZATION_ADMIN" } } },
           select: { id: true },
         }),
       ]);
@@ -369,6 +436,21 @@ export class PrismaIdentityService {
       if (error instanceof PrismaInvalidCredentialsError || error instanceof PrismaMfaPolicyError) throw error;
       throw new PrismaIdentityUnavailableError();
     });
+  }
+}
+
+export function assertLocalDemoRecoveryTarget(nodeEnv: string, databaseUrl: string): void {
+  if (nodeEnv !== "development") throw new PrismaDevelopmentRecoveryError("DEVELOPMENT_ONLY");
+  try {
+    const configured = new URL(databaseUrl);
+    const schemaValues = configured.searchParams.getAll("schema");
+    const unsupportedQuery = [...configured.searchParams].some(([key, value]) => key !== "schema" || value !== "public");
+    if (configured.protocol !== "postgresql:" || configured.hostname !== "127.0.0.1" || configured.port !== "5433" || configured.pathname !== "/learnsphere_identity_test" || decodeURIComponent(configured.username) !== "learnsphere_test" || unsupportedQuery || schemaValues.length > 1 || configured.hash) {
+      throw new PrismaDevelopmentRecoveryError("DATABASE_TARGET_REJECTED");
+    }
+  } catch (error) {
+    if (error instanceof PrismaDevelopmentRecoveryError) throw error;
+    throw new PrismaDevelopmentRecoveryError("DATABASE_TARGET_REJECTED");
   }
 }
 

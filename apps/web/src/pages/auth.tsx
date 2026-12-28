@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { useConfirmAccountRecoveryMutation, useLoginMutation, useRegisterMutation, useRequestAccountRecoveryMutation } from "../services/api";
+import { useConfirmAccountRecoveryMutation, useLazyCurrentUserQuery, useLoginMutation, useRegisterMutation, useRequestAccountRecoveryMutation } from "../services/api";
 
 function errorMessage(error: unknown): string {
   if (typeof error === "object" && error && "data" in error) {
@@ -47,7 +47,7 @@ export function LoginPage() {
 
 export function RegisterPage() {
   const [register, result] = useRegisterMutation();
-  const [login] = useLoginMutation();
+  const [currentUser] = useLazyCurrentUserQuery();
   const navigate = useNavigate();
   const [showPassword, setShowPassword] = useState(false);
   const [passwordMismatch, setPasswordMismatch] = useState(false);
@@ -67,10 +67,12 @@ export function RegisterPage() {
     const displayName = String(form.get("displayName"));
     const response = await register({ email, displayName, password });
     if ("data" in response) {
-      const signedIn = await login({ email, password });
-      if ("data" in signedIn) {
+      try {
+        await currentUser().unwrap();
         navigate("/dashboard?workspace=student", { replace: true });
         return;
+      } catch {
+        // Keep duplicate or otherwise unconfirmed registrations generic; never try to log in as the submitted address.
       }
       setAccepted(true);
     }

@@ -9,7 +9,11 @@ import type { AppConfig } from "../config/env.js";
 export function createAuthController(config: AppConfig, emailProvider = createEmailProvider(config), identity = prismaServices(config).identity) {
   return {
     register: async (request: Request, response: Response, next: NextFunction) => {
-      try { await identity.register(request.body); response.status(202).json({ data: { message: "If the address is eligible, registration has been accepted." } }); } catch (error) { next(error); }
+      try {
+        const session = await identity.register(request.body);
+        if (session) setSessionCookie(response, config, session.token, session.expiresAt);
+        response.status(202).json({ data: { message: "If the address is eligible, registration has been accepted." } });
+      } catch (error) { next(error); }
     },
     login: async (request: Request, response: Response, next: NextFunction) => {
       try { const result = await identity.login(request.body); setSessionCookie(response, config, result.session.token, result.session.expiresAt); response.status(200).json({ data: { user: result.user } }); }

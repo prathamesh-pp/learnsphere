@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, afterEach, test } from "node:test";
 import { createPostgresTestPrisma } from "./postgres-test-helper.js";
+import { PrismaJobsError, PrismaJobsService } from "../../src/services/prisma-jobs.service.js";
 
 const prisma = createPostgresTestPrisma("PG_COURSE_TEST_URL");
 const runId = randomUUID();
@@ -11,9 +12,18 @@ const organizationIds = new Set<string>();
 after(async () => prisma.$disconnect());
 
 afterEach(async () => {
+  if (userIds.size) await prisma.socialNotification.deleteMany({ where: { OR: [{ userId: { in: [...userIds] } }, { actorId: { in: [...userIds] } }] } });
   for (const organizationId of organizationIds) {
+    await prisma.jobInterviewInterviewer.deleteMany({ where: { interview: { organizationId } } });
+    await prisma.jobInterview.deleteMany({ where: { organizationId } });
+    await prisma.jobApplicationNote.deleteMany({ where: { organizationId } });
+    await prisma.jobApplicationEvent.deleteMany({ where: { organizationId } });
+    await prisma.jobApplicationAnswer.deleteMany({ where: { application: { organizationId } } });
+    await prisma.jobApplication.deleteMany({ where: { organizationId } });
     await prisma.jobListing.deleteMany({ where: { organizationId } });
     await prisma.jobCompanyProfile.deleteMany({ where: { organizationId } });
+    await prisma.auditEvent.deleteMany({ where: { tenantId: organizationId } });
+    await prisma.organizationMembership.deleteMany({ where: { tenantId: organizationId } });
     await prisma.organization.deleteMany({ where: { id: organizationId } });
   }
   organizationIds.clear();
@@ -21,6 +31,62 @@ afterEach(async () => {
     await prisma.user.deleteMany({ where: { id: userId } });
   }
   userIds.clear();
+});
+
+test("two-institute application and interview access is scoped to the owning organization", async () => {
+  const jobs = new PrismaJobsService(prisma);
+  const runId = randomUUID();
+  async function user(label: string) {
+    const created = await prisma.user.create({ data: { emailNormalized: `${label}-${runId}@example.test`, displayName: label, status: "active" } });
+    userIds.add(created.id);
+    return created;
+  }
+  async function institute(ownerId: string, name: string) {
+    const created = await prisma.organization.create({
+      data: {
+        name: `${name} ${runId}`,
+        slug: `${name.toLowerCase()}-${runId}`,
+        kind: "institution",
+        status: "active",
+        createdBy: ownerId,
+        memberships: { create: { userId: ownerId, status: "active", roleBindings: { create: [{ role: "PLACEMENT_COORDINATOR" }] } } },
+      },
+    });
+    organizationIds.add(created.id);
+    return created;
+  }
+
+  const ownerA = await user("CompanyAOwner");
+  const ownerB = await user("CompanyBOwner");
+  const candidate = await user("Candidate");
+  const outsider = await user("OtherCandidate");
+  const orgA = await institute(ownerA.id, "institute-a");
+  const orgB = await institute(ownerB.id, "institute-b");
+  const listing = await jobs.createListing(ownerA.id, orgA.id, {
+    title: "Private pipeline role", description: "Integration fixture", employmentType: "full_time", opportunityType: "JOB", workMode: "remote",
+  }, `req-${runId}`);
+  await prisma.jobListing.update({ where: { id: listing.id }, data: { status: "PUBLISHED", publishedAt: new Date() } });
+  const application = await jobs.applyToListing(candidate.id, listing.id, { coverLetter: "Interested" }, `req-${runId}`);
+
+  await assert.rejects(jobs.listListingApplications(ownerB.id, orgB.id, listing.id), (error: unknown) => error instanceof PrismaJobsError && error.status === 404);
+  await assert.rejects(jobs.updateApplicationStatus(ownerB.id, orgB.id, application.id, { status: "UNDER_REVIEW", version: application.version }, `req-${runId}`), (error: unknown) => error instanceof PrismaJobsError && error.status === 404);
+  await assert.rejects(jobs.listApplicationNotes(ownerB.id, orgB.id, application.id), (error: unknown) => error instanceof PrismaJobsError && error.status === 404);
+  await assert.rejects(jobs.addApplicationNote(ownerB.id, orgB.id, application.id, "cross-tenant note", `req-${runId}`), (error: unknown) => error instanceof PrismaJobsError && error.status === 404);
+  await assert.rejects(jobs.getApplicationEvents(outsider.id, application.id), (error: unknown) => error instanceof PrismaJobsError && error.status === 404);
+
+  const underReview = await jobs.updateApplicationStatus(ownerA.id, orgA.id, application.id, { status: "UNDER_REVIEW", version: application.version }, `req-${runId}`);
+  const shortlisted = await jobs.updateApplicationStatus(ownerA.id, orgA.id, application.id, { status: "SHORTLISTED", version: underReview.version }, `req-${runId}`);
+  const interview = await jobs.createInterview(ownerA.id, orgA.id, application.id, {
+    title: "First interview", type: "online", startsAt: new Date(Date.now() + 86_400_000), durationMinutes: 30, timezone: "UTC",
+  }, `req-${runId}`);
+  assert.equal(interview.applicationId, application.id);
+  assert.equal((await jobs.listListingApplications(ownerA.id, orgA.id, listing.id)).length, 1);
+  assert.equal((await jobs.recruiterInterviews(ownerB.id, orgB.id)).length, 0);
+  await assert.rejects(jobs.updateInterview(ownerB.id, orgB.id, interview.id, { internalFeedback: "cross-tenant" }, `req-${runId}`), (error: unknown) => error instanceof PrismaJobsError && error.status === 404);
+  await assert.rejects(jobs.createInterview(ownerB.id, orgB.id, application.id, {
+    title: "Invalid cross tenant", type: "online", startsAt: new Date(Date.now() + 86_400_000), durationMinutes: 30, timezone: "UTC",
+  }, `req-${runId}`), (error: unknown) => error instanceof PrismaJobsError && error.status === 404);
+  assert.equal(shortlisted.status, "SHORTLISTED");
 });
 
 test("immutable text-array join matches PostgreSQL array_to_string", async () => {

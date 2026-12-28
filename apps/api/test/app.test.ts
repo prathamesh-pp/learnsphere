@@ -97,6 +97,57 @@ async function withHttpServer(run: (baseUrl: string) => Promise<void>): Promise<
   }
 }
 
+test("development CORS accepts both local frontend hosts while production stays explicitly configured", async () => {
+  const developmentConfig = { ...config, nodeEnv: "development" as const, webOrigin: "http://127.0.0.1:5173" };
+  const developmentServer = createApp(developmentConfig, { checkDatabaseReady: async () => true }).listen(0) as Server;
+  await once(developmentServer, "listening");
+  const developmentAddress = developmentServer.address();
+  assert.ok(developmentAddress && typeof developmentAddress !== "string");
+  try {
+    for (const origin of ["http://localhost:5173", "http://127.0.0.1:5173"]) {
+      const response: globalThis.Response = await fetch(`http://127.0.0.1:${developmentAddress.port}/api/v1/marketplace/courses`, {
+        method: "OPTIONS",
+        headers: { origin, "access-control-request-method": "GET" },
+      });
+      assert.equal(response.headers.get("access-control-allow-origin"), origin);
+      assert.equal(response.headers.get("access-control-allow-credentials"), "true");
+    }
+    const untrusted = await fetch(`http://127.0.0.1:${developmentAddress.port}/api/v1/marketplace/courses`, {
+      method: "OPTIONS",
+      headers: { origin: "http://localhost.attacker.test:5173", "access-control-request-method": "GET" },
+    });
+    assert.equal(untrusted.headers.get("access-control-allow-origin"), null);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      developmentServer.close((error) => error ? reject(error) : resolve());
+      developmentServer.closeIdleConnections();
+    });
+  }
+
+  const productionConfig = { ...config, nodeEnv: "production" as const, webOrigin: "https://trusted.example" };
+  const productionServer = createApp(productionConfig, { checkDatabaseReady: async () => true }).listen(0) as Server;
+  await once(productionServer, "listening");
+  const productionAddress = productionServer.address();
+  assert.ok(productionAddress && typeof productionAddress !== "string");
+  try {
+    const trusted = await fetch(`http://127.0.0.1:${productionAddress.port}/api/v1/marketplace/courses`, {
+      method: "OPTIONS",
+      headers: { origin: "https://trusted.example", "access-control-request-method": "GET" },
+    });
+    assert.equal(trusted.headers.get("access-control-allow-origin"), "https://trusted.example");
+    const localOrigin = await fetch(`http://127.0.0.1:${productionAddress.port}/api/v1/marketplace/courses`, {
+      method: "OPTIONS",
+      headers: { origin: "http://localhost:5173", "access-control-request-method": "GET" },
+    });
+    assert.equal(localOrigin.headers.get("access-control-allow-origin"), null);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      productionServer.close((error) => error ? reject(error) : resolve());
+      productionServer.closeIdleConnections();
+    });
+  }
+});
+
 test("createApp is importable and liveness endpoints do not depend on PostgreSQL", async () => {
   let readinessChecks = 0;
   const app = createApp(config, {
@@ -234,6 +285,70 @@ test("auth API rejects untrusted origins and role self-assignment before persist
     const body = await roleRejected.text();
     assert.doesNotMatch(body, /PLATFORM_ADMIN|password|secret/);
   });
+});
+
+test("student registration accepts both local development origins and rejects untrusted origins", async () => {
+  const registrations: string[] = [];
+  const identityService = {
+    register: async (input: { email: string }) => { registrations.push(input.email); },
+  } as unknown as PrismaIdentityService;
+  const app = createApp(config, { checkDatabaseReady: async () => true, identityService });
+  const server = app.listen(0) as Server;
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+
+  try {
+    for (const [index, origin] of ["http://localhost:5173", "http://127.0.0.1:5173"].entries()) {
+      const response: globalThis.Response = await fetch(`http://127.0.0.1:${address.port}/api/v1/auth/register`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin },
+        body: JSON.stringify({ email: `student-${index}@example.com`, displayName: "Student", password: "a-long-enough-password" }),
+      });
+      assert.equal(response.status, 202);
+      assert.equal(response.headers.get("access-control-allow-origin"), origin);
+    }
+
+    const untrusted = await fetch(`http://127.0.0.1:${address.port}/api/v1/auth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "http://localhost.attacker.test:5173" },
+      body: JSON.stringify({ email: "attacker@example.com", displayName: "Student", password: "a-long-enough-password" }),
+    });
+    assert.equal(untrusted.status, 403);
+    assert.deepEqual(await untrusted.json(), { error: { code: "ORIGIN_REJECTED", message: "Request origin is not allowed." } });
+    assert.deepEqual(registrations, ["student-0@example.com", "student-1@example.com"]);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+      server.closeIdleConnections();
+    });
+  }
+});
+
+test("new student registration sets an authenticated session cookie with the generic acceptance response", async () => {
+  const identityService = {
+    register: async () => ({ token: "a".repeat(43), expiresAt: new Date(Date.now() + 30 * 60 * 1000) }),
+  } as unknown as PrismaIdentityService;
+  const app = createApp(config, { checkDatabaseReady: async () => true, identityService });
+  const server = app.listen(0) as Server;
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  try {
+    const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/auth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "http://localhost:5173" },
+      body: JSON.stringify({ email: "new-student@example.com", displayName: "New Student", password: "new-student-password-long" }),
+    });
+    assert.equal(response.status, 202);
+    assert.deepEqual(await response.json(), { data: { message: "If the address is eligible, registration has been accepted." } });
+    assert.match(response.headers.get("set-cookie") ?? "", /^learnsphere_session=a{43};.*HttpOnly;.*SameSite=Lax/);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+      server.closeIdleConnections();
+    });
+  }
 });
 
 test("request validation returns one generic error envelope", async () => {

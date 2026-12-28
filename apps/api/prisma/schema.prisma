@@ -33,6 +33,16 @@ enum MembershipStatus {
   left
 }
 
+enum BatchStatus {
+  active
+  archived
+}
+
+enum BatchMemberRole {
+  STUDENT
+  INSTRUCTOR
+}
+
 enum OrganizationRole {
   STUDENT
   INSTRUCTOR
@@ -40,6 +50,7 @@ enum OrganizationRole {
   HIRING_MANAGER
   RECRUITMENT_REVIEWER
   RECRUITMENT_ADMIN
+  PLACEMENT_COORDINATOR
   COMPANY_ADMIN
   MENTOR
   ORGANIZATION_ADMIN
@@ -375,6 +386,45 @@ enum InterviewStatus {
   COMPLETED
 }
 
+enum PlacementDriveStatus {
+  DRAFT
+  OPEN
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum PlacementRoundType {
+  SCREENING
+  APTITUDE
+  TECHNICAL
+  HR
+  FINAL
+}
+
+enum PlacementOutcomeStatus {
+  SELECTED
+  OFFERED
+  PLACED
+  DECLINED
+  NOT_SELECTED
+}
+
+enum SupportTicketStatus {
+  OPEN
+  IN_PROGRESS
+  WAITING_FOR_RESPONSE
+  RESOLVED
+  CLOSED
+}
+
+enum SupportTicketPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
 enum OnboardingRequestType {
   INSTRUCTOR
   RECRUITER
@@ -453,6 +503,15 @@ model User {
   mediaUploadIntents      MediaUploadIntent[]
   onboardingRequests      OnboardingRequest[]          @relation("OnboardingApplicant")
   onboardingReviews       OnboardingRequest[]          @relation("OnboardingReviewer")
+  batchesCreated          Batch[]                      @relation("BatchCreator")
+  batchMemberships        BatchMembership[]
+  placementAcademicProfiles StudentAcademicProfile[]
+  placementDrivesCreated PlacementDrive[]
+  placementOutcomesRecorded PlacementOutcome[]
+  supportTickets           SupportTicket[] @relation("SupportRequester")
+  assignedSupportTickets   SupportTicket[] @relation("SupportAssignee")
+  supportReplies           SupportTicketReply[]
+  assignedSubscriptions    OrganizationSubscription[] @relation("SubscriptionAssigner")
 
   @@map("users")
 }
@@ -564,6 +623,17 @@ model Organization {
   applicationNotes     JobApplicationNote[]
   interviews           JobInterview[]
   onboardingRequests   OnboardingRequest[]
+  batches              Batch[]
+  batchMemberships     BatchMembership[]
+  batchCourses         BatchCourse[]
+  placementCompanies   PlacementCompanyLink[]
+  placementDrives      PlacementDrive[]
+  placementAcademicProfiles StudentAcademicProfile[]
+  placementEligibilityRules PlacementEligibilityRule[]
+  placementDriveApplications PlacementDriveApplication[]
+  placementOutcomes PlacementOutcome[]
+  subscriptions OrganizationSubscription[]
+  supportTickets SupportTicket[]
 
   @@index([status, kind])
   @@map("organizations")
@@ -730,11 +800,65 @@ model Course {
   orderItems                  OrderItem[]
   requiredSections            CourseRequiredSection[]
   requiredAssessments         CourseRequiredAssessment[]
+  batchAssignments            BatchCourse[]
 
   @@unique([tenantId, slug])
+  @@unique([tenantId, id], map: "courses_tenant_id_id_key")
   @@index([tenantId, status, createdAt(sort: Desc), id(sort: Desc)])
   @@index([tenantId, ownerId, updatedAt(sort: Desc), id(sort: Desc)])
   @@map("courses")
+}
+
+model Batch {
+  id           String               @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  tenantId     String               @db.VarChar(24)
+  name         String               @db.VarChar(120)
+  code         String               @db.VarChar(40)
+  description  String               @default("") @db.VarChar(1000)
+  startsAt     DateTime?            @db.Timestamptz(3)
+  endsAt       DateTime?            @db.Timestamptz(3)
+  status       BatchStatus          @default(active)
+  createdBy    String               @db.VarChar(24)
+  createdAt    DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime             @updatedAt @db.Timestamptz(3)
+  organization Organization         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  creator      User                 @relation("BatchCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  memberships  BatchMembership[]
+  courses      BatchCourse[]
+
+  @@unique([tenantId, code])
+  @@unique([tenantId, id], map: "batches_tenant_id_id_key")
+  @@index([tenantId, status, createdAt(sort: Desc)])
+  @@map("batches")
+}
+
+model BatchMembership {
+  batchId      String          @db.VarChar(24)
+  tenantId     String          @db.VarChar(24)
+  userId       String          @db.VarChar(24)
+  role         BatchMemberRole
+  createdAt    DateTime        @default(now()) @db.Timestamptz(3)
+  batch        Batch           @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  organization Organization    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user         User            @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@id([batchId, userId])
+  @@index([tenantId, userId, role])
+  @@map("batch_memberships")
+}
+
+model BatchCourse {
+  batchId      String       @db.VarChar(24)
+  tenantId     String       @db.VarChar(24)
+  courseId     String       @db.VarChar(24)
+  createdAt    DateTime     @default(now()) @db.Timestamptz(3)
+  batch        Batch        @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  course       Course       @relation(fields: [courseId], references: [id], onDelete: Restrict)
+
+  @@id([batchId, courseId])
+  @@index([tenantId, courseId])
+  @@map("batch_courses")
 }
 
 model CourseSection {
@@ -1581,6 +1705,7 @@ model JobCompanyProfile {
   createdAt          DateTime     @default(now()) @db.Timestamptz(3)
   updatedAt          DateTime     @updatedAt @db.Timestamptz(3)
   organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  placementLinks     PlacementCompanyLink[]
 
   @@index([displayName])
   @@map("jobcompanyprofiles")
@@ -1616,6 +1741,8 @@ model JobListing {
   moderationReason        String?                  @db.VarChar(1000)
   publishedAt             DateTime?                @db.Timestamptz(3)
   mutationVersion         Int                      @default(0)
+  placementOnly           Boolean                  @default(false)
+  placementCompanyId      String?                  @db.VarChar(24)
   createdAt               DateTime                 @default(now()) @db.Timestamptz(3)
   updatedAt               DateTime                 @updatedAt @db.Timestamptz(3)
   organization            Organization             @relation(fields: [organizationId], references: [id], onDelete: Restrict)
@@ -1624,12 +1751,17 @@ model JobListing {
   applicationQuestions    JobApplicationQuestion[]
   applications            JobApplication[]
   savedBy                 SavedJob[]
+  placementCompany        PlacementCompanyLink?    @relation(fields: [organizationId, placementCompanyId], references: [tenantId, id], onDelete: Restrict)
+  placementEligibility    PlacementEligibilityRule?
+  placementDrives         PlacementDriveVacancy[]
 
   @@index([status, createdAt(sort: Desc), id(sort: Desc)])
   @@index([organizationId, status, updatedAt(sort: Desc), id(sort: Desc)])
   @@index([status, opportunityType, workMode, createdAt(sort: Desc), id(sort: Desc)])
   @@index([status, locationNormalized, createdAt(sort: Desc), id(sort: Desc)])
   @@index([status, applicationDeadline, id])
+  @@index([organizationId, placementOnly, status, updatedAt(sort: Desc)])
+  @@unique([organizationId, id], map: "joblistings_organization_id_id_key")
   @@map("joblistings")
 }
 
@@ -1669,10 +1801,13 @@ model JobApplication {
   events          JobApplicationEvent[]
   notes           JobApplicationNote[]
   interviews      JobInterview[]
+  placementDriveLinks PlacementDriveApplication[]
+  placementOutcome PlacementOutcome?
 
   @@unique([listingId, candidateId])
   @@index([candidateId, createdAt(sort: Desc), id(sort: Desc)])
   @@index([organizationId, listingId, status, createdAt(sort: Desc), id(sort: Desc)])
+  @@unique([organizationId, id], map: "jobapplications_organization_id_id_key")
   @@map("jobapplications")
 }
 
@@ -1753,6 +1888,7 @@ model JobInterview {
   candidateInstructions String                    @default("") @db.VarChar(2000)
   status                InterviewStatus           @default(SCHEDULED)
   internalFeedback      String?                   @db.VarChar(4000)
+  placementRoundId      String?                   @db.VarChar(24)
   candidateFeedback     String?                   @db.VarChar(2000)
   createdAt             DateTime                  @default(now()) @db.Timestamptz(3)
   updatedAt             DateTime                  @updatedAt @db.Timestamptz(3)
@@ -1760,10 +1896,181 @@ model JobInterview {
   organization          Organization              @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   creator               User                      @relation("InterviewCreator", fields: [createdBy], references: [id], onDelete: Restrict)
   interviewers          JobInterviewInterviewer[]
+  placementRound        PlacementRound?           @relation(fields: [organizationId, placementRoundId], references: [tenantId, id], onDelete: Restrict)
 
   @@index([organizationId, startsAt, id])
+  @@unique([organizationId, id], map: "jobinterviews_organization_id_id_key")
   @@index([applicationId, startsAt])
   @@map("jobinterviews")
+}
+
+model PlacementCompanyLink {
+  id                 String           @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  tenantId           String           @db.VarChar(24)
+  companyProfileId   String?          @db.VarChar(24)
+  companyName        String           @default("") @db.VarChar(120)
+  companyNameNormalized String?       @db.VarChar(120)
+  industry           String           @default("") @db.VarChar(100)
+  website            String?          @db.VarChar(500)
+  address            String           @default("") @db.VarChar(500)
+  description        String           @default("") @db.VarChar(5000)
+  contactName        String           @default("") @db.VarChar(120)
+  contactEmail       String           @default("") @db.VarChar(320)
+  contactPhone       String           @default("") @db.VarChar(40)
+  internalNotes      String           @default("") @db.VarChar(4000)
+  createdAt          DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime         @updatedAt @db.Timestamptz(3)
+  organization       Organization     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  companyProfile     JobCompanyProfile? @relation(fields: [companyProfileId], references: [id], onDelete: Restrict)
+  vacancies          JobListing[]
+  drives             PlacementDrive[]
+
+  @@unique([tenantId, companyProfileId])
+  @@unique([tenantId, companyNameNormalized])
+  @@unique([tenantId, id])
+  @@index([tenantId, updatedAt(sort: Desc)])
+  @@map("placement_company_links")
+}
+
+model StudentAcademicProfile {
+  id                 String       @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  tenantId           String       @db.VarChar(24)
+  studentId          String       @db.VarChar(24)
+  graduationYear     Int
+  percentage         Float?
+  cgpa               Float?
+  activeBacklogs     Int          @default(0)
+  skills             String[]     @default([])
+  experienceYears    Int          @default(0)
+  updatedAt          DateTime     @updatedAt @db.Timestamptz(3)
+  organization       Organization @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  student            User         @relation(fields: [studentId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, studentId])
+  @@index([tenantId, graduationYear])
+  @@map("student_academic_profiles")
+}
+
+model PlacementEligibilityRule {
+  id                  String       @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  tenantId            String       @db.VarChar(24)
+  listingId           String       @unique @db.VarChar(24)
+  minimumPercentage   Float?
+  minimumCgpa         Float?
+  maximumBacklogs     Int?
+  graduationYear      Int?
+  eligibleCourseIds   String[]     @default([])
+  eligibleBatchIds    String[]     @default([])
+  requiredSkills      String[]     @default([])
+  minimumExperienceYears Int       @default(0)
+  createdAt           DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime     @updatedAt @db.Timestamptz(3)
+  organization        Organization @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  listing             JobListing   @relation(fields: [tenantId, listingId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([tenantId, listingId])
+  @@index([tenantId, graduationYear])
+  @@map("placement_eligibility_rules")
+}
+
+model PlacementDrive {
+  id                 String                  @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  tenantId           String                  @db.VarChar(24)
+  companyLinkId      String                  @db.VarChar(24)
+  name               String                  @db.VarChar(160)
+  description        String                  @default("") @db.VarChar(5000)
+  status             PlacementDriveStatus    @default(DRAFT)
+  registrationDeadline DateTime?              @db.Timestamptz(3)
+  applicationDeadline DateTime?               @db.Timestamptz(3)
+  startsAt           DateTime?                @db.Timestamptz(3)
+  endsAt             DateTime?                @db.Timestamptz(3)
+  location           String                  @default("") @db.VarChar(240)
+  meetingDetails     String                  @default("") @db.VarChar(1000)
+  minimumPercentage  Float?
+  minimumCgpa        Float?
+  maximumBacklogs    Int?
+  graduationYear     Int?
+  eligibleCourseIds  String[]                 @default([])
+  eligibleBatchIds   String[]                 @default([])
+  requiredSkills     String[]                 @default([])
+  createdBy          String                   @db.VarChar(24)
+  createdAt          DateTime                 @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime                 @updatedAt @db.Timestamptz(3)
+  organization       Organization             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  company            PlacementCompanyLink     @relation(fields: [tenantId, companyLinkId], references: [tenantId, id], onDelete: Restrict)
+  creator            User                     @relation(fields: [createdBy], references: [id], onDelete: Restrict)
+  vacancies          PlacementDriveVacancy[]
+  rounds             PlacementRound[]
+  applications       PlacementDriveApplication[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, status, startsAt])
+  @@map("placement_drives")
+}
+
+model PlacementDriveVacancy {
+  tenantId String        @db.VarChar(24)
+  driveId  String        @db.VarChar(24)
+  listingId String       @db.VarChar(24)
+  drive    PlacementDrive @relation(fields: [tenantId, driveId], references: [tenantId, id], onDelete: Cascade)
+  listing  JobListing    @relation(fields: [tenantId, listingId], references: [organizationId, id], onDelete: Restrict)
+
+  @@id([driveId, listingId])
+  @@index([tenantId, listingId])
+  @@map("placement_drive_vacancies")
+}
+
+model PlacementRound {
+  id          String             @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  tenantId    String             @db.VarChar(24)
+  driveId     String             @db.VarChar(24)
+  name        String             @db.VarChar(120)
+  type        PlacementRoundType
+  position    Int
+  description String             @default("") @db.VarChar(2000)
+  createdAt   DateTime           @default(now()) @db.Timestamptz(3)
+  drive       PlacementDrive     @relation(fields: [tenantId, driveId], references: [tenantId, id], onDelete: Cascade)
+  interviews  JobInterview[]
+
+  @@unique([driveId, position])
+  @@unique([tenantId, id])
+  @@index([tenantId, driveId])
+  @@map("placement_rounds")
+}
+
+model PlacementDriveApplication {
+  id            String         @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  tenantId      String         @db.VarChar(24)
+  driveId       String         @db.VarChar(24)
+  applicationId String         @db.VarChar(24)
+  registeredAt  DateTime       @default(now()) @db.Timestamptz(3)
+  organization  Organization   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  drive         PlacementDrive @relation(fields: [tenantId, driveId], references: [tenantId, id], onDelete: Restrict)
+  application   JobApplication @relation(fields: [tenantId, applicationId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([driveId, applicationId])
+  @@index([tenantId, driveId, registeredAt])
+  @@map("placement_drive_applications")
+}
+
+model PlacementOutcome {
+  id               String                 @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  tenantId         String                 @db.VarChar(24)
+  applicationId    String                 @unique @db.VarChar(24)
+  status           PlacementOutcomeStatus
+  annualPackagePaise BigInt?
+  internalNotes    String                 @default("") @db.VarChar(4000)
+  studentVisible   Boolean                @default(false)
+  recordedBy       String                 @db.VarChar(24)
+  createdAt        DateTime               @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime               @updatedAt @db.Timestamptz(3)
+  organization     Organization           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  application      JobApplication         @relation(fields: [tenantId, applicationId], references: [organizationId, id], onDelete: Restrict)
+  recorder         User                   @relation(fields: [recordedBy], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, applicationId])
+  @@index([tenantId, status, updatedAt(sort: Desc)])
+  @@map("placement_outcomes")
 }
 
 model JobInterviewInterviewer {
@@ -1774,4 +2081,83 @@ model JobInterviewInterviewer {
 
   @@id([interviewId, userId])
   @@map("job_interview_interviewers")
+}
+
+model SubscriptionPlan {
+  id                String @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  name              String @db.VarChar(80)
+  code              String @unique @db.VarChar(40)
+  description       String @default("") @db.VarChar(1000)
+  active            Boolean @default(true)
+  studentLimit      Int?
+  instructorLimit   Int?
+  courseLimit       Int?
+  storageLimitBytes BigInt?
+  features          String[] @default([])
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @db.Timestamptz(3)
+  subscriptions     OrganizationSubscription[]
+  @@index([active, name])
+  @@map("subscription_plans")
+}
+
+model OrganizationSubscription {
+  id          String @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  tenantId    String @db.VarChar(24)
+  planId      String @db.VarChar(24)
+  status      String @default("ACTIVE") @db.VarChar(20)
+  startsAt    DateTime @default(now()) @db.Timestamptz(3)
+  endsAt      DateTime? @db.Timestamptz(3)
+  assignedBy  String @db.VarChar(24)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  organization Organization @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  plan        SubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Restrict)
+  assigner    User @relation("SubscriptionAssigner", fields: [assignedBy], references: [id], onDelete: Restrict)
+  @@index([tenantId, status, startsAt(sort: Desc)])
+  @@index([planId, status])
+  @@map("organization_subscriptions")
+}
+
+model SupportTicket {
+  id            String @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  reference     String @unique @db.VarChar(20)
+  requesterId   String @db.VarChar(24)
+  tenantId      String? @db.VarChar(24)
+  assignedToId  String? @db.VarChar(24)
+  subject       String @db.VarChar(160)
+  description   String @db.VarChar(8000)
+  category      String @db.VarChar(40)
+  priority      SupportTicketPriority @default(NORMAL)
+  status        SupportTicketStatus @default(OPEN)
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+  requester     User @relation("SupportRequester", fields: [requesterId], references: [id], onDelete: Restrict)
+  organization  Organization? @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  assignee      User? @relation("SupportAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  replies       SupportTicketReply[]
+  @@index([requesterId, updatedAt(sort: Desc)])
+  @@index([tenantId, status, updatedAt(sort: Desc)])
+  @@index([status, priority, updatedAt(sort: Desc)])
+  @@map("support_tickets")
+}
+
+model SupportTicketReply {
+  id         String @id @default(dbgenerated("substr(md5(gen_random_uuid()::text), 1, 24)")) @db.VarChar(24)
+  ticketId   String @db.VarChar(24)
+  authorId   String @db.VarChar(24)
+  body       String @db.VarChar(8000)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  ticket     SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  author     User @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  @@index([ticketId, createdAt])
+  @@map("support_ticket_replies")
+}
+
+model RateLimitBucket {
+  key       String   @id @db.VarChar(320)
+  count     Int      @default(0)
+  resetAt   DateTime @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  @@index([resetAt])
+  @@map("rate_limit_buckets")
 }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ASSIGNABLE_ORGANIZATION_ROLES } from "@lms/shared";
 
 export const registrationSchema = z.object({
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
@@ -17,22 +18,24 @@ export const adminCreateOrganizationSchema = z.object({
   slug: z.string().trim().min(3).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   kind: z.enum(["company", "institution", "program"]),
   adminEmail: z.string().trim().email().max(254).transform((value) => value.toLowerCase()).optional(),
-}).strict();
+}).strict().superRefine((value, context) => {
+  if (value.kind === "company" && value.adminEmail) context.addIssue({ code: "custom", path: ["adminEmail"], message: "External companies do not receive LearnSphere accounts." });
+});
 
 export const adminInviteSchema = z.object({
   organizationId: z.string().regex(/^[a-f\d]{24}$/i),
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
-  roles: z.array(z.enum(["STUDENT", "INSTRUCTOR", "RECRUITER", "HIRING_MANAGER", "RECRUITMENT_REVIEWER", "RECRUITMENT_ADMIN", "COMPANY_ADMIN", "MENTOR", "ORGANIZATION_ADMIN"])).min(1).max(5),
+  roles: z.array(z.enum(ASSIGNABLE_ORGANIZATION_ROLES)).min(1).max(4),
 }).strict();
 
 export const adminUserStatusSchema = z.object({
   status: z.enum(["active", "suspended"]),
 }).strict();
+export const adminOrganizationStatusSchema = adminUserStatusSchema;
 
 export const onboardingSubmitSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("INSTRUCTOR"), details: z.object({ organizationName: z.string().trim().min(2).max(120), profile: z.string().trim().min(20).max(4000) }).strict() }).strict(),
-  z.object({ type: z.literal("RECRUITER"), details: z.object({ companyName: z.string().trim().min(2).max(120), position: z.string().trim().min(2).max(120), purpose: z.string().trim().min(20).max(3000), companyWebsite: z.string().url().max(2048).optional().or(z.literal("")) }).strict() }).strict(),
-  z.object({ type: z.literal("ORGANIZATION"), details: z.object({ name: z.string().trim().min(2).max(120), slug: z.string().trim().min(3).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/), kind: z.enum(["company", "institution", "program"]), description: z.string().trim().max(1000).optional() }).strict() }).strict(),
+  z.object({ type: z.literal("ORGANIZATION"), details: z.object({ name: z.string().trim().min(2).max(120), slug: z.string().trim().min(3).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/), kind: z.enum(["institution", "program"]), description: z.string().trim().max(1000).optional() }).strict() }).strict(),
 ]);
 
 export const onboardingDecisionSchema = z.object({ decision: z.enum(["APPROVED", "REJECTED"]), organizationId: z.string().regex(/^[a-f\d]{24}$/i).optional(), note: z.string().trim().max(500).optional() }).strict().superRefine((value, context) => {

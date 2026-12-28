@@ -1,0 +1,5 @@
+import { z } from "zod";
+const id = z.string().regex(/^[a-f\d]{24}$/i);
+export const planSchema = z.object({ name: z.string().trim().min(2).max(80), code: z.string().trim().min(2).max(40).regex(/^[a-z0-9-]+$/), description: z.string().trim().max(1000).optional(), active: z.boolean(), studentLimit: z.number().int().min(0).max(10000000).nullable().optional(), instructorLimit: z.number().int().min(0).max(1000000).nullable().optional(), courseLimit: z.number().int().min(0).max(1000000).nullable().optional(), storageLimitBytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(), features: z.array(z.string().trim().min(1).max(60)).max(50) }).strict();
+export const assignSubscriptionSchema = z.object({ tenantId: id, planId: id, status: z.enum(["TRIAL", "ACTIVE", "SUSPENDED"]), startsAt: z.string().datetime(), endsAt: z.string().datetime().nullable().optional() }).strict();
+export const subscriptionStatusSchema = z.object({ status: z.enum(["TRIAL", "ACTIVE", "EXPIRED", "SUSPENDED", "CANCELLED"]) }).strict();

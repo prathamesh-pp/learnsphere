@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { NextFunction, Request, Response, RequestHandler } from "express";
 import { prismaServices } from "../services/prisma-runtime.js";
 import type { PrismaIdentityService } from "../services/prisma-identity.service.js";
-import type { AppConfig } from "../config/env.js";
+import { allowedWebOrigins, type AppConfig } from "../config/env.js";
 import { PRODUCTION_SESSION_COOKIE, SESSION_COOKIE, sha256 } from "../security/auth-crypto.js";
 
 declare global {
@@ -109,9 +109,10 @@ export function requirePlatformAdmin(config: AppConfig, options: PlatformAuthori
 }
 
 export function originProtection(config: AppConfig) {
+  const allowedOrigins = allowedWebOrigins(config);
   return (request: Request, response: Response, next: NextFunction): void => {
     if (["GET", "HEAD", "OPTIONS"].includes(request.method)) { next(); return; }
-    if (request.get("origin") !== config.webOrigin) {
+    if (!allowedOrigins.has(request.get("origin") ?? "")) {
       response.status(403).json({ error: { code: "ORIGIN_REJECTED", message: "Request origin is not allowed." } }); return;
     }
     next();

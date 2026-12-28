@@ -9,13 +9,18 @@ import {
   adminCreateOrganizationSchema,
   adminInviteSchema,
   adminUserStatusSchema,
+  adminOrganizationStatusSchema,
 } from "../validators/auth.validators.js";
 import { createAuthenticatedRouter } from "./authenticated.router.js";
+import { getPrismaClient } from "../config/prisma-client.js";
+import { PrismaRateLimitStore } from "../middleware/prisma-rate-limit.store.js";
+import { ProcessLocalRateLimitStore } from "../middleware/auth-rate-limit.middleware.js";
 
 export function createPublicInvitationRouter(config: AppConfig): Router {
   const router = Router();
   const c = createAdminUsersController(config);
-  const limiter = createAuthRateLimiter(15, 15 * 60 * 1000);
+  const store = config.nodeEnv === "test" ? new ProcessLocalRateLimitStore() : new PrismaRateLimitStore(getPrismaClient(config.databaseUrl));
+  const limiter = createAuthRateLimiter(15, 15 * 60 * 1000, store);
   router.get("/auth/invitations/preview", limiter, c.previewInvitation);
   router.post("/auth/invitations/accept", limiter, validateBody(acceptInviteWithPasswordSchema), c.acceptInvitationWithPassword);
   return router;
@@ -31,6 +36,8 @@ export function createAdminUsersRouter(config: AppConfig): Router {
   router.get("/admin/users", ...guard, c.listUsers);
   router.patch("/admin/users/:userId/status", ...sensitiveGuard, validateBody(adminUserStatusSchema), c.updateUserStatus);
   router.get("/admin/organizations", ...guard, c.listOrganizations);
+  router.get("/admin/organizations/:organizationId", ...guard, c.organizationDetail);
+  router.patch("/admin/organizations/:organizationId/status", ...sensitiveGuard, validateBody(adminOrganizationStatusSchema), c.updateOrganizationStatus);
   router.post("/admin/organizations", ...sensitiveGuard, validateBody(adminCreateOrganizationSchema), c.createOrganization);
   router.get("/admin/invitations", ...guard, c.listInvitations);
   router.post("/admin/invitations", ...sensitiveGuard, validateBody(adminInviteSchema), c.createInvitation);

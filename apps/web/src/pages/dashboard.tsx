@@ -1,6 +1,5 @@
-import { useState } from "react";
-import { Link, NavLink, Navigate, useSearchParams } from "react-router-dom";
-import { INSTRUCTOR_ROLES, RECRUITMENT_ROLES } from "@lms/shared";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
+import { INSTRUCTOR_ROLES } from "@lms/shared";
 import {
   useCurrentUserQuery,
   useDiscoverCoursesQuery,
@@ -11,6 +10,7 @@ import {
   useSocialNotificationsQuery,
   useStudentOverviewQuery,
   useStudentAssignmentsQuery,
+  useMyBatchesQuery,
 } from "../services/api";
 
 export function WorkspaceLandingPage() {
@@ -24,14 +24,14 @@ export function WorkspaceLandingPage() {
   const orgs = organizations.data?.data.organizations ?? [];
   const options = orgs.flatMap((org) => {
     const items: { label: string; path: string }[] = [];
-    if (org.roles.some((role) => role === "ORGANIZATION_ADMIN" || role === "COMPANY_ADMIN")) {
+    if (org.kind !== "company" && org.roles.includes("ORGANIZATION_ADMIN")) {
       items.push({ label: `${org.name} · Organization admin`, path: `/org?organizationId=${encodeURIComponent(org.id)}` });
     }
-    if (org.roles.some((role) => INSTRUCTOR_ROLES.includes(role))) {
+    if (org.kind !== "company" && org.roles.some((role) => INSTRUCTOR_ROLES.includes(role))) {
       items.push({ label: `${org.name} · Instructor`, path: `/teach?organizationId=${encodeURIComponent(org.id)}` });
     }
-    if (org.roles.some((role) => RECRUITMENT_ROLES.includes(role))) {
-      items.push({ label: `${org.name} · Recruiter`, path: `/recruiter?organizationId=${encodeURIComponent(org.id)}` });
+    if (org.kind === "institution" && org.roles.some((role) => role === "PLACEMENT_COORDINATOR" || role === "ORGANIZATION_ADMIN")) {
+      items.push({ label: `${org.name} · Placement`, path: `/placement?organizationId=${encodeURIComponent(org.id)}` });
     }
     return items;
   });
@@ -46,10 +46,10 @@ export function WorkspaceLandingPage() {
 }
 
 export function DashboardPage() {
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const enrollments = useMyEnrollmentsQuery();
   const overview = useStudentOverviewQuery();
   const assignmentQuery = useStudentAssignmentsQuery();
+  const batches = useMyBatchesQuery();
   const certificates = useMyCertificatesQuery();
   const notifications = useSocialNotificationsQuery();
   const recommendations = useDiscoverCoursesQuery({ limit: 3, sort: "popular" });
@@ -61,8 +61,10 @@ export function DashboardPage() {
   const recentGrades = (overview.data?.data.grades ?? []).slice(0, 4);
   const firstName = session.data?.data.user.displayName.split(/\s+/)[0] ?? "there";
   return <main className="dashboard-page"><section className="dashboard-welcome"><div><span className="eyebrow">YOUR LEARNING SPACE</span><h1>Good to see you, {firstName}.</h1><p>Keep your momentum going, one thoughtful step at a time.</p></div><Link className="button button-light" to="/courses">Explore courses <span aria-hidden>↗</span></Link></section>
-    <div className={`dashboard-columns ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}><aside className="dashboard-sidebar"><button type="button" className="sidebar-collapse" onClick={() => setSidebarCollapsed(!sidebarCollapsed)} aria-expanded={!sidebarCollapsed} aria-label={sidebarCollapsed ? "Expand dashboard navigation" : "Collapse dashboard navigation"}>{sidebarCollapsed ? "→" : "←"}<span>Collapse</span></button><span className="eyebrow sidebar-label">WORKSPACE</span><NavLink to="/dashboard" end><b>◫</b><span>Overview</span></NavLink><NavLink to="/learn"><b>▤</b><span>My learning</span></NavLink><NavLink to="/courses"><b>⌕</b><span>Course catalog</span></NavLink><NavLink to="/grades"><b>✓</b><span>Grades</span></NavLink><NavLink to="/certificates"><b>✦</b><span>Certificates</span></NavLink><NavLink to="/community"><b>◎</b><span>Community</span></NavLink></aside><section className="dashboard-main"><div className="dashboard-section-heading"><div><span className="eyebrow">PICK UP WHERE YOU LEFT OFF</span><h2>Continue learning</h2></div><Link to="/learn">View learning</Link></div>
+    <div className="dashboard-columns"><section className="dashboard-main"><div className="dashboard-section-heading"><div><span className="eyebrow">PICK UP WHERE YOU LEFT OFF</span><h2>Continue learning</h2></div><Link to="/learn">View learning</Link></div>
       {enrollments.isLoading ? <div className="dashboard-loading"><i/><i/></div> : enrollments.isError ? <div className="dashboard-empty"><b>Your learning couldn’t load</b><p>Check your connection and try again.</p><button className="button button-outline" onClick={() => void enrollments.refetch()}>Try again</button></div> : active.length ? <div className="dashboard-course-list">{active.slice(0, 3).map(({ enrollment, course }) => <article className="dashboard-course" key={enrollment.id}><div className="dashboard-course-cover"><span>{course.category.slice(0, 1)}</span></div><div className="dashboard-course-content"><span className="eyebrow">{course.category} · {course.difficulty}</span><h3>{course.title}</h3><p>{enrollment.progress.completedLessons} of {enrollment.progress.totalLessons} lessons complete</p><div className="progress-track"><span style={{ width: `${Math.min(100, enrollment.progress.percent)}%` }}/></div><Link to={`/learn/${enrollment.id}`}>Continue course <span aria-hidden>→</span></Link></div><strong>{enrollment.progress.percent}%</strong></article>)}</div> : <div className="dashboard-empty"><span className="empty-mark">01</span><b>Your learning journey starts here</b><p>Enroll in a course to see progress and continue learning from this dashboard.</p><Link className="button button-dark" to="/courses">Browse courses</Link></div>}
+      <div className="dashboard-section-heading recommendations-heading"><div><span className="eyebrow">YOUR COHORTS</span><h2>Batch learning</h2></div></div>
+      {batches.isLoading ? <p role="status">Loading your batches…</p> : batches.isError ? <div className="notice error" role="alert">Your batch information could not be loaded. <button className="button quiet" onClick={() => void batches.refetch()}>Retry</button></div> : batches.data?.data.length ? <div className="onboarding-status-list">{batches.data.data.map((batch) => <article className="onboarding-status" key={batch.id}><div><strong>{batch.name}</strong><span className="job-status">{batch.code}</span></div><small>{batch.description || "Your assigned courses"}</small>{batch.courses.length ? <ul>{batch.courses.map(({ course }) => <li key={course.id}><Link to={`/courses/${course.id}`}>{course.title}</Link></li>)}</ul> : <small>No courses assigned yet.</small>}</article>)}</div> : <p className="muted">You are not assigned to a batch yet.</p>}
       {recentLessons.length > 0 && <><div className="dashboard-section-heading recommendations-heading"><div><span className="eyebrow">RECENT ACTIVITY</span><h2>Recently accessed lessons</h2></div><Link to="/learn">All courses</Link></div><div className="onboarding-status-list">{recentLessons.map((item) => <Link key={`${item.enrollmentId}:${item.lessonId}`} className="onboarding-status" to={`/learn/${item.enrollmentId}?lessonId=${item.lessonId}`}><div><strong>{item.lessonTitle}</strong><span className="job-status">{item.isComplete ? "Completed" : "In progress"}</span></div><small>{item.courseTitle} · {item.lastAccessedAt ? new Date(item.lastAccessedAt).toLocaleDateString() : ""}</small></Link>)}</div></>}
       {upcomingAssessments.length > 0 && <><div className="dashboard-section-heading recommendations-heading"><div><span className="eyebrow">UPCOMING</span><h2>Assessments & assignments</h2></div><Link to="/grades">Gradebook</Link></div><div className="onboarding-status-list">{upcomingAssessments.slice(0, 4).map((a) => <Link key={a.id} className="onboarding-status" to={`/learn/${a.enrollmentId}/assessments/${a.id}`}><div><strong>{a.title}</strong><span className="job-status">{a.attemptsUsed}/{a.attemptLimit} attempts</span></div><small>{a.courseTitle} · {a.totalMarks} marks{a.availableUntil ? ` · Due ${new Date(a.availableUntil).toLocaleDateString()}` : ""}</small></Link>)}</div></>}
       {assignmentQuery.isLoading ? <p role="status">Loading assignments…</p> : assignmentQuery.isError ? <div className="notice error">Assignments unavailable. <button className="button quiet" onClick={() => void assignmentQuery.refetch()}>Retry</button></div> : (assignmentQuery.data?.data ?? []).some((a) => a.status !== "graded") && <><div className="dashboard-section-heading recommendations-heading"><div><span className="eyebrow">TO DO</span><h2>Pending assignments</h2></div><Link to="/assignments">All assignments</Link></div><div className="onboarding-status-list">{(assignmentQuery.data?.data ?? []).filter((a) => a.status !== "graded").slice(0, 4).map((a) => <Link key={a.id} className="onboarding-status" to={`/learn/${a.enrollmentId}/assessments/${a.id}`}><div><strong>{a.title}</strong><span className="job-status">{a.status.replaceAll("_", " ")}</span></div><small>{a.courseTitle} · {a.totalMarks} marks{a.availableUntil ? ` · Due ${new Date(a.availableUntil).toLocaleDateString()}` : ""}</small></Link>)}</div></>}
