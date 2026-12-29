@@ -28,17 +28,6 @@ import {
 
 type PlacementTab = "overview" | "companies" | "vacancies" | "drives" | "students" | "applications" | "interviews" | "reports";
 
-const TABS: { id: PlacementTab; label: string }[] = [
-  { id: "overview", label: "Overview" },
-  { id: "companies", label: "Companies" },
-  { id: "vacancies", label: "Vacancies" },
-  { id: "drives", label: "Drives" },
-  { id: "students", label: "Eligible Students" },
-  { id: "applications", label: "Applications" },
-  { id: "interviews", label: "Interviews" },
-  { id: "reports", label: "Reports" },
-];
-
 type OrgSummary = { id: string; name: string; kind: string; slug: string; roles: string[] };
 
 function institutionOrganizations(data: { data: { organizations: OrgSummary[] } } | undefined): OrgSummary[] {
@@ -237,7 +226,7 @@ export function PlacementDashboardPage() {
 
   return (
     <main className="jobs-page">
-      <header className="page-heading">
+      <header className="page-heading workspace-page-heading placement-page-heading">
         <div>
           <span className="eyebrow">INSTITUTE WORKSPACE</span>
           <h1>Placement management</h1>
@@ -258,19 +247,6 @@ export function PlacementDashboardPage() {
           {available.map((org) => <option key={org.id} value={org.id}>{org.name}</option>)}
         </select>
       </label>
-
-      <nav className="jobs-subnav" aria-label="Placement sections">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            className={`button ${activeTab === t.id ? "button-dark" : "button-outline"}`}
-            onClick={() => setTab(t.id)}
-          >
-            {t.label}
-          </button>
-        ))}
-      </nav>
 
       {notice && <p role="status" className="auth-notice">{notice}</p>}
       {error && <p role="alert" className="inline-error">{error}</p>}

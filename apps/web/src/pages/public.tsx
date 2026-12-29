@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { useDiscoverCoursesQuery, useJobSearchQuery } from "../services/api";
+import { BrandLogo } from "../components/BrandLogo";
 
 const sampleCourses = [
   { category: "Product", title: "Product thinking, from idea to impact", level: "Beginner", symbol: "P" },
@@ -59,7 +60,7 @@ export function LandingPage() {
     <section className="career-band" id="career"><div className="career-band-copy"><span className="eyebrow">YOUR NEXT OPPORTUNITY</span><h2>Let your skills<br />take you somewhere.</h2><p>Explore real opportunities and connect your learning to the work you want to do.</p><Link className="button button-light" to="/jobs">Explore opportunities <ArrowIcon /></Link></div><div className="career-band-panel"><div className="career-band-top"><span>CAREER BOARD</span><Link to="/jobs">View all <ArrowIcon /></Link></div>{roles.data?.data.items.length ? roles.data.data.items.slice(0, 2).map((role) => <Link key={role._id} to={`/jobs/${role._id}`} className="career-role"><span className="role-mark">{role.company?.name?.slice(0, 1) ?? "L"}</span><span className="role-copy"><b>{role.title}</b><small>{role.company?.name ?? "Company"} · {role.location || role.workMode}</small></span><ArrowIcon /></Link>) : roles.isError ? <div className="career-role-empty"><b>Career board is temporarily unavailable</b><small>Try browsing opportunities again in a moment.</small><Link to="/jobs">Open career board <ArrowIcon /></Link></div> : <div className="career-role-empty"><b>Opportunities that fit your next step</b><small>Explore published roles and internships from the career board.</small><Link to="/jobs">Browse opportunities <ArrowIcon /></Link></div>}<div className="career-band-foot"><span className="foot-check"><CheckIcon /></span>Build your skills. Find your direction.</div></div></section>
 
     <section className="closing-section" id="about"><div className="closing-mark">LS<span>·</span></div><span className="eyebrow">YOUR FUTURE IS A PRACTICE</span><h2>Make the next step<br /><em>your own.</em></h2><p>Start with curiosity. Keep showing up. See where it takes you.</p><div className="hero-actions"><Link className="button button-dark" to="/register">Get started <ArrowIcon /></Link><Link className="button button-plain" to="/login">Already have an account?</Link></div></section>
-    <footer className="marketing-footer"><Link to="/" className="brand"><span className="brand-mark">LS</span>LearnSphere</Link><span>Learn with purpose. Move with confidence.</span><div><Link to="/courses">Courses</Link><Link to="/career">Career</Link><Link to="/community">Community</Link><Link to="/about">About</Link></div><small>© {new Date().getFullYear()} LearnSphere</small></footer>
+    <footer className="marketing-footer"><Link to="/" className="brand"><BrandLogo /></Link><span>Learn with purpose. Move with confidence.</span><div><Link to="/courses">Courses</Link><Link to="/career">Career</Link><Link to="/community">Community</Link><Link to="/about">About</Link></div><small>© {new Date().getFullYear()} LearnSphere</small></footer>
   </main>;
 }
 

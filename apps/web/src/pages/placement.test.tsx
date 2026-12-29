@@ -124,11 +124,11 @@ describe("PlacementDashboardPage", () => {
 
     expect(screen.getByRole("heading", { name: "Placement management" })).toBeTruthy();
     expect(screen.getByText("Active vacancies")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Eligible Students" }));
+    cleanup();
+    render(<Provider store={store}><MemoryRouter initialEntries={["/placement?tab=students"]}><PlacementDashboardPage /></MemoryRouter></Provider>);
     expect(screen.getByText(/Asha Rao/)).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Reports" }));
+    cleanup();
+    render(<Provider store={store}><MemoryRouter initialEntries={["/placement?tab=reports"]}><PlacementDashboardPage /></MemoryRouter></Provider>);
     expect(screen.getByRole("heading", { name: "Placement outcomes & package report" })).toBeTruthy();
   });
 

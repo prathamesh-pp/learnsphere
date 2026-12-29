@@ -83,6 +83,30 @@ test("PrismaOrganizationService removeMember enforces LAST_OWNER protection", as
   );
 });
 
+test("PrismaOrganizationService lists pending invitations and tenant-scopes revocation", async () => {
+  const invitation = { id: "inv-1", emailNormalized: "member@example.test", status: "pending", expiresAt: new Date(Date.now() + 60_000), createdAt: new Date(), roleBindings: [{ role: "INSTRUCTOR" }] };
+  const invitations = [invitation];
+  const fakeTx = {
+    organizationMembership: { findFirst: async ({ where }: { where: { userId: string } }) => where.userId === "admin-1" ? { roleBindings: [{ role: "ORGANIZATION_ADMIN" }] } : null },
+    organizationInvitation: { updateMany: async ({ where, data }: { where: { id: string; tenantId: string }; data: { status: string } }) => { const row = invitations.find((item) => item.id === where.id); if (!row || where.tenantId !== "org-1" || row.status !== "pending") return { count: 0 }; row.status = data.status; return { count: 1 }; } },
+    auditEvent: { create: async () => ({}) },
+  };
+  const fakePrisma = {
+    organizationMembership: fakeTx.organizationMembership,
+    organizationInvitation: {
+      updateMany: async () => ({ count: 0 }),
+      findMany: async () => invitations,
+    },
+    $transaction: async (fn: (tx: typeof fakeTx) => Promise<unknown>) => fn(fakeTx),
+  } as unknown as PrismaClient;
+  const service = new PrismaOrganizationService(fakePrisma);
+  assert.equal((await service.listInvitations("admin-1", "org-1"))[0]?.status, "pending");
+  await assert.rejects(service.listInvitations("outside-tenant", "org-1"), (error: unknown) => error instanceof PrismaOrganizationError && error.code === "NOT_FOUND");
+  await assert.rejects(service.revokeInvitation("outside-tenant", "org-1", "inv-1", "req-1"), (error: unknown) => error instanceof PrismaOrganizationError && error.code === "NOT_FOUND");
+  await service.revokeInvitation("admin-1", "org-1", "inv-1", "req-1");
+  assert.equal((await service.listInvitations("admin-1", "org-1"))[0]?.status, "revoked");
+});
+
 test("PrismaCourseService enforces course permissions, publish rules, anti-fraud video cap, and completion threshold", async () => {
   const originalCompletedAt = new Date("2026-12-01T00:00:00.000Z");
   let savedProgress = { watchedSeconds: 0, lastPositionSeconds: 0, lastHeartbeatAt: new Date(Date.now() - 10_000), isComplete: false, completedAt: null as Date | null };

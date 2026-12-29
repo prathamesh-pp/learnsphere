@@ -1,20 +1,25 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ASSIGNABLE_ORGANIZATION_ROLES, type OrganizationRole } from "@lms/shared";
+import { Dialog } from "../components/Dialog";
 import {
   useInviteOrganizationMemberMutation,
+  useMfaStatusQuery,
+  useReauthenticateMfaMutation,
   useAssignBatchCourseMutation,
   useAssignBatchMemberMutation,
   useCreateOrganizationBatchMutation,
   useManagedCoursesQuery,
   useMyOrganizationsQuery,
   useOrganizationDetailQuery,
+  useOrganizationInvitationsQuery,
   useOrganizationMembersQuery,
   useOrganizationBatchesQuery,
   useOrganizationSubscriptionQuery,
   usePlacementOverviewQuery,
   usePlacementReportQuery,
   useRemoveOrganizationMemberMutation,
+  useRevokeOrganizationInvitationMutation,
   useUpdateOrganizationMemberRolesMutation,
   useUpdateOrganizationMutation,
 } from "../services/api";
@@ -26,6 +31,11 @@ function apiErr(err: unknown): string {
     return (err as { data?: { error?: { message?: string } } }).data?.error?.message ?? "Request could not be completed.";
   }
   return "Request could not be completed.";
+}
+
+function apiCode(err: unknown): string | undefined {
+  if (typeof err === "object" && err && "data" in err) return (err as { data?: { error?: { code?: string } } }).data?.error?.code;
+  return undefined;
 }
 
 export function OrganizationAdminPage() {
@@ -41,6 +51,7 @@ export function OrganizationAdminPage() {
 
   const detail = useOrganizationDetailQuery(selectedOrgId, { skip: !selectedOrgId });
   const members = useOrganizationMembersQuery(selectedOrgId, { skip: !selectedOrgId });
+  const invitations = useOrganizationInvitationsQuery(selectedOrgId, { skip: !selectedOrgId });
   const batches = useOrganizationBatchesQuery(selectedOrgId, { skip: !selectedOrgId || organizationKind === "company" });
   const placementOverview = usePlacementOverviewQuery(selectedOrgId, {
     skip: !selectedOrgId || organizationKind === "company" || activeTab !== "placements",
@@ -50,16 +61,26 @@ export function OrganizationAdminPage() {
   });
   const subscription = useOrganizationSubscriptionQuery(selectedOrgId, { skip: !selectedOrgId || activeTab !== "subscription" });
   const courses = useManagedCoursesQuery({ limit: 50 }, { skip: !selectedOrgId });
+  const mfaStatus = useMfaStatusQuery();
 
   const [updateOrg, updateOrgState] = useUpdateOrganizationMutation();
   const [inviteMember, inviteState] = useInviteOrganizationMemberMutation();
+  const [reauthenticateMfa, reauthenticateState] = useReauthenticateMfaMutation();
   const [updateRoles] = useUpdateOrganizationMemberRolesMutation();
   const [removeMember] = useRemoveOrganizationMemberMutation();
+  const [revokeInvitation] = useRevokeOrganizationInvitationMutation();
   const [createBatch, createBatchState] = useCreateOrganizationBatchMutation();
   const [assignBatchCourse] = useAssignBatchCourseMutation();
   const [assignBatchMember] = useAssignBatchMemberMutation();
 
   const [notice, setNotice] = useState("");
+  const [inviteLink, setInviteLink] = useState("");
+  const [pendingInvite, setPendingInvite] = useState<{ email: string; roles: OrganizationRole[] } | null>(null);
+  const [mfaPromptOpen, setMfaPromptOpen] = useState(false);
+  const [mfaCode, setMfaCode] = useState("");
+  const [mfaError, setMfaError] = useState("");
+  const [useRecoveryCode, setUseRecoveryCode] = useState(false);
+  const inviteFormRef = useRef<HTMLFormElement>(null);
   const [roleDrafts, setRoleDrafts] = useState<Record<string, OrganizationRole>>({});
 
   if (orgsQuery.isLoading) {
@@ -89,6 +110,8 @@ export function OrganizationAdminPage() {
   async function handleSaveSettings(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setNotice("");
+    setInviteLink("");
+    setMfaError("");
     const form = new FormData(event.currentTarget);
     try {
       await updateOrg({ organizationId: selectedOrgId, name: String(form.get("name")) }).unwrap();
@@ -101,18 +124,54 @@ export function OrganizationAdminPage() {
   async function handleInvite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setNotice("");
+    setInviteLink("");
     const form = new FormData(event.currentTarget);
+    const invitation = { email: String(form.get("email")), roles: [String(form.get("role")) as OrganizationRole] };
     try {
-      await inviteMember({
-        organizationId: selectedOrgId,
-        email: String(form.get("email")),
-        roles: [String(form.get("role")) as OrganizationRole],
-      }).unwrap();
-      setNotice("Organization invitation created.");
-      event.currentTarget.reset();
+      const response = await inviteMember({ organizationId: selectedOrgId, ...invitation }).unwrap();
+      finishInvitation(response.data);
     } catch (err) {
-      setNotice(apiErr(err));
+      if (apiCode(err) === "MFA_REQUIRED") {
+        setPendingInvite(invitation);
+        setMfaPromptOpen(true);
+        setMfaError("");
+        setMfaCode("");
+        setNotice("Recent MFA verification is required before this invitation can be created. Verify your account to continue; the entered email and role are saved in this form.");
+        void mfaStatus.refetch();
+      } else setNotice(apiErr(err));
     }
+  }
+
+  function finishInvitation(invitation: { email: string; roles: OrganizationRole[]; delivery: "sent" | "not_configured" | "failed"; shareTokenOnce: string }) {
+    setNotice(invitation.delivery === "sent" ? "Invitation created, saved, and emailed successfully. The acceptance link is also shown below." : invitation.delivery === "failed" ? "Invitation created and saved, but the email provider could not deliver it. Share the acceptance link below with the invited person." : "Invitation created and saved. Email delivery is not configured; share the acceptance link below with the invited person.");
+    setInviteLink(`${window.location.origin}/accept-invite?token=${encodeURIComponent(invitation.shareTokenOnce)}`);
+    setPendingInvite(null);
+    setMfaPromptOpen(false);
+    setMfaCode("");
+    inviteFormRef.current?.reset();
+  }
+
+  async function handleMfaContinue(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!pendingInvite) return;
+    setNotice("");
+    setMfaError("");
+    try {
+      await reauthenticateMfa(useRecoveryCode ? { recoveryCode: mfaCode.trim() } : { totpCode: mfaCode.trim() }).unwrap();
+      const response = await inviteMember({ organizationId: selectedOrgId, ...pendingInvite }).unwrap();
+      finishInvitation(response.data);
+    } catch (err) {
+      setMfaCode("");
+      setMfaError(apiErr(err));
+      if (apiCode(err) === "MFA_SETUP_REQUIRED") void mfaStatus.refetch();
+    }
+  }
+
+  function closeMfaPrompt() {
+    setMfaPromptOpen(false);
+    setPendingInvite(null);
+    setMfaCode("");
+    setMfaError("");
   }
 
   async function handleCreateBatch(event: FormEvent<HTMLFormElement>) {
@@ -146,7 +205,7 @@ export function OrganizationAdminPage() {
 
   return (
     <main className="onboarding-page">
-      <header>
+      <header className="workspace-page-heading organization-page-heading">
         <span className="eyebrow">ORGANIZATION ADMINISTRATION</span>
         <h1>{detail.data?.data.organization.name ?? "Organization Workspace"}</h1>
         <p>Manage your organization profile, members, role assignments, invitations, and courses.</p>
@@ -164,30 +223,9 @@ export function OrganizationAdminPage() {
         </label>
       )}
 
-      <nav className="jobs-subnav" aria-label="Organization sections">
-        {(
-          [
-            ["overview", "Overview"],
-            ["members", "Members & Roles"],
-            ["invite", "Invite Members"],
-            ["courses", "Courses"],
-            ...(organizationKind === "company" ? [] : [["batches", "Batches"] as const, ["placements", "Placements"] as const]),
-            ["subscription", "Plan & Usage"],
-            ["settings", "Settings"],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            className={`button ${activeTab === id ? "button-dark" : "button-outline"}`}
-            onClick={() => setTab(id)}
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
-
       {notice && <p role="status" className="auth-notice">{notice}</p>}
+      {inviteLink && <p role="status" className="invitation-share-link"><strong>Invitation acceptance link (shown once):</strong> <a href={inviteLink}>{inviteLink}</a></p>}
+      {mfaPromptOpen && pendingInvite && <Dialog labelledBy="invite-mfa-title" onClose={closeMfaPrompt}><div className="dialog-heading"><span className="eyebrow">SECURITY CHECK</span><button type="button" className="button quiet compact" aria-label="Close MFA verification" onClick={closeMfaPrompt}>Close</button></div><h2 id="invite-mfa-title">Verify it’s you to continue</h2><p className="muted">Your invitation details are saved. Verify with the authenticator or a one time recovery code; we’ll then submit this invitation.</p>{mfaStatus.isLoading ? <p role="status">Checking your MFA setup…</p> : mfaStatus.isError ? <div className="notice error" role="alert">MFA status could not be checked. Retry before continuing. <button type="button" className="button quiet" onClick={() => void mfaStatus.refetch()}>Retry status check</button></div> : mfaStatus.data?.data.enabled ? <form className="auth-form" onSubmit={(event) => void handleMfaContinue(event)}><label className="auth-checkbox"><input type="checkbox" checked={useRecoveryCode} onChange={(event) => { setUseRecoveryCode(event.currentTarget.checked); setMfaCode(""); setMfaError(""); }} /> Use a one time recovery code</label><label>{useRecoveryCode ? "Recovery code" : "6 digit authenticator code"}<input autoFocus name="mfaCode" value={mfaCode} onChange={(event) => { setMfaCode(event.currentTarget.value); setMfaError(""); }} inputMode={useRecoveryCode ? "text" : "numeric"} autoComplete="one-time-code" maxLength={useRecoveryCode ? 32 : 6} pattern={useRecoveryCode ? undefined : "[0-9]{6}"} required /></label>{mfaError && <p role="alert" className="notice error">{mfaError}</p>}<div className="button-row"><button className="button primary" disabled={reauthenticateState.isLoading || inviteState.isLoading}>{reauthenticateState.isLoading ? "Verifying…" : inviteState.isLoading ? "Creating invitation…" : "Verify and continue"}</button><button type="button" className="button quiet" onClick={closeMfaPrompt}>Cancel</button></div></form> : <div className="notice warning" role="status"><strong>MFA setup is required for this account.</strong><p>Open Security Settings in another tab, set up an authenticator and sign in again. Your invitation form will remain open here.</p><Link className="button secondary" to="/settings/security" target="_blank" rel="noreferrer">Open Security Settings</Link><button type="button" className="button quiet" onClick={() => void mfaStatus.refetch()}>Refresh MFA status</button></div>}</Dialog>}
 
       {activeTab === "overview" && (
         <section className="onboarding-panel">
@@ -264,7 +302,7 @@ export function OrganizationAdminPage() {
       {activeTab === "invite" && (
         <section className="onboarding-panel">
           <h2>Invite member to organization</h2>
-          <form className="auth-form" onSubmit={(e) => void handleInvite(e)}>
+          <form ref={inviteFormRef} className="auth-form" onSubmit={(e) => void handleInvite(e)}>
             <label>Recipient email<input name="email" type="email" required /></label>
             <label>Assigned role
               <select name="role" defaultValue="INSTRUCTOR">
@@ -275,6 +313,8 @@ export function OrganizationAdminPage() {
               {inviteState.isLoading ? "Sending…" : "Create invitation"}
             </button>
           </form>
+          <h3>Recent invitations</h3>
+          {invitations.isLoading ? <p role="status">Loading invitations…</p> : invitations.isError ? <p role="alert">Invitations could not be loaded. <button type="button" onClick={() => void invitations.refetch()}>Retry</button></p> : invitations.data?.data.length ? <div className="onboarding-status-list">{invitations.data.data.map((invitation) => <article className="onboarding-status" key={invitation.id}><div><strong>{invitation.email}</strong><span className="job-status">{invitation.status} · {invitation.roles.join(", ")}</span></div><small>Expires {new Date(invitation.expiresAt).toLocaleString()}</small>{invitation.status === "pending" && <button type="button" className="button button-outline" onClick={async () => { try { await revokeInvitation({ organizationId: selectedOrgId, invitationId: invitation.id }).unwrap(); setNotice(`Invitation for ${invitation.email} was revoked.`); } catch (error) { setNotice(apiErr(error)); } }}>Revoke</button>}</article>)}</div> : <p className="muted">No invitations have been created for this organization.</p>}
         </section>
       )}
 

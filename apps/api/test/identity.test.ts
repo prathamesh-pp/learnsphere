@@ -59,6 +59,39 @@ test("recovery codes are random and unique", () => {
   assert.ok(codes.every((code) => /^[A-F0-9]{16}$/.test(code)));
 });
 
+test("MFA reauthentication refreshes only after valid TOTP or single-use recovery code", async () => {
+  const secret = generateTotpSecret();
+  const recoveryCode = "SAFE-RECOVERY-ONE";
+  const credential = { mfaEnabled: true, totpSecretEncrypted: encryptTotpSecret(secret, testConfig.mfaEncryptionKey), recoveryCodeHashes: [sha256(recoveryCode)], lastTotpStep: null as bigint | null };
+  let verifiedAt: Date | null = null;
+  const tx = {
+    userCredential: {
+      updateMany: async ({ data }: { data: { lastTotpStep: bigint } }) => {
+        if (credential.lastTotpStep !== null && credential.lastTotpStep >= data.lastTotpStep) return { count: 0 };
+        credential.lastTotpStep = data.lastTotpStep;
+        return { count: 1 };
+      },
+      update: async ({ data }: { data: { recoveryCodeHashes: string[] } }) => { credential.recoveryCodeHashes = data.recoveryCodeHashes; },
+    },
+    authSession: { updateMany: async ({ data }: { data: { mfaVerifiedAt: Date } }) => { verifiedAt = data.mfaVerifiedAt; return { count: 1 }; } },
+    $queryRaw: async () => [{ recoveryCodeHashes: [...credential.recoveryCodeHashes] }],
+  };
+  const prisma = {
+    userCredential: { findUnique: async () => credential },
+    authSession: { findFirst: async () => ({ id: "session-1" }) },
+    $transaction: async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx),
+  } as unknown as import("@prisma/client").PrismaClient;
+  const service = new PrismaIdentityService(prisma, testConfig);
+  await assert.rejects(service.reauthenticateMfa("user-1", "session-1", { totpCode: "000000" }), PrismaInvalidCredentialsError);
+  assert.equal(verifiedAt, null);
+  const stamp = await service.reauthenticateMfa("user-1", "session-1", { totpCode: createTotp(secret) });
+  assert.equal(verifiedAt, stamp);
+  await assert.rejects(service.reauthenticateMfa("user-1", "session-1", { totpCode: createTotp(secret) }), PrismaInvalidCredentialsError);
+  const recoveryStamp = await service.reauthenticateMfa("user-1", "session-1", { recoveryCode });
+  assert.equal(verifiedAt, recoveryStamp);
+  await assert.rejects(service.reauthenticateMfa("user-1", "session-1", { recoveryCode }), PrismaInvalidCredentialsError);
+});
+
 test("local organization-admin recovery is blocked before any database query outside development", async () => {
   let queries = 0;
   const prisma = { $queryRaw: async () => { queries += 1; return []; } } as never;
