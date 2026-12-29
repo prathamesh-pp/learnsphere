@@ -96,6 +96,21 @@ test("invitation matches account email, accepts once, and rejects duplicates", a
   }), 1);
 });
 
+test("organization invitation listing and revocation are tenant scoped and persisted", async () => {
+  const owner = await createUser("Invitation Manager");
+  const outsider = await createUser("Invitation Outsider");
+  const invitee = await createUser("Revoked Invitee");
+  const created = await createOrganization(owner.id, "Invitation Tenant");
+  const invitation = await organization.createInvitation(owner.id, created.id, invitee.emailNormalized, ["INSTRUCTOR"], `req-${runId}`);
+  assert.deepEqual((await organization.listInvitations(owner.id, created.id)).map((row) => ({ id: row.id, status: row.status, roles: row.roles })), [{ id: invitation.id, status: "pending", roles: ["INSTRUCTOR"] }]);
+  await assert.rejects(organization.listInvitations(outsider.id, created.id), (error: unknown) => error instanceof PrismaOrganizationError && error.code === "NOT_FOUND");
+  await assert.rejects(organization.revokeInvitation(outsider.id, created.id, invitation.id, `req-${runId}`), (error: unknown) => error instanceof PrismaOrganizationError && error.code === "NOT_FOUND");
+  await organization.revokeInvitation(owner.id, created.id, invitation.id, `req-${runId}`);
+  assert.equal((await prisma.organizationInvitation.findUniqueOrThrow({ where: { id: invitation.id } })).status, "revoked");
+  assert.equal((await organization.listInvitations(owner.id, created.id)).find((row) => row.id === invitation.id)?.status, "revoked");
+  await assert.rejects(organization.acceptInvitation(invitee.id, invitation.token, `req-${runId}`), (error: unknown) => error instanceof PrismaOrganizationError && error.code === "INVITATION_INVALID");
+});
+
 test("placement coordinator can be invited and assigned only in an institute while legacy recruiter membership is preserved", async () => {
   const instituteOwner = await createUser("Placement Institute Owner");
   const coordinator = await createUser("Placement Coordinator");

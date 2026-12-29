@@ -19,7 +19,6 @@ export function WorkspaceLandingPage() {
   const session = useCurrentUserQuery();
   const organizations = useMyOrganizationsQuery();
   const requests = useMyOnboardingRequestsQuery();
-  if (requestedWorkspace === "student") return <DashboardPage/>;
   if (session.isLoading || organizations.isLoading || requests.isLoading) return <main className="center-state"><span className="spinner"/>Preparing your workspace…</main>;
   const orgs = organizations.data?.data.organizations ?? [];
   const options = orgs.flatMap((org) => {
@@ -39,9 +38,17 @@ export function WorkspaceLandingPage() {
   if (platform.includes("users.manage")) options.push({ label: "Platform · User & Organization Admin", path: "/admin/users" });
   if (platform.includes("onboarding.review")) options.push({ label: "Platform · Onboarding review", path: "/admin/onboarding" });
   if (platform.includes("jobs.listing.moderate")) options.push({ label: "Platform · Job moderation", path: "/admin/jobs" });
+  if (requestedWorkspace === "student") return <DashboardPage/>;
   if (requestedWorkspace !== "picker" && !options.length && requests.data?.data.some((request) => request.status === "DRAFT" || request.status === "PENDING" || request.status === "REJECTED")) return <Navigate to="/onboarding" replace/>;
-  if (requestedWorkspace !== "picker" && options.length === 1) return <Navigate to={options[0]!.path} replace/>;
-  if (requestedWorkspace === "picker" || options.length > 1) return <main className="workspace-picker"><span className="eyebrow">YOUR ACCOUNT</span><h1>Choose a workspace</h1><p>Your permissions remain scoped to each organization.</p><section>{options.map((option) => <Link className="workspace-card" key={`${option.label}:${option.path}`} to={option.path}><strong>{option.label}</strong><span>Open workspace →</span></Link>)}<Link className="workspace-card" to="/dashboard?workspace=student"><strong>Student learning</strong><span>Open learning dashboard →</span></Link></section><Link to="/onboarding">View role applications</Link></main>;
+  if (requestedWorkspace !== "picker" && options.length) {
+    const preferred = options.find((option) => option.path.startsWith("/admin/"))
+      ?? options.find((option) => option.path.startsWith("/org"))
+      ?? options.find((option) => option.path.startsWith("/placement"))
+      ?? options.find((option) => option.path.startsWith("/teach"))
+      ?? options[0]!;
+    return <Navigate to={preferred.path} replace/>;
+  }
+  if (requestedWorkspace === "picker") return <main className="workspace-picker"><span className="eyebrow">YOUR ACCOUNT</span><h1>Choose a workspace</h1><p>Your permissions remain scoped to each organization. Student learning is available to every account.</p><section>{options.map((option) => <Link className="workspace-card" key={`${option.label}:${option.path}`} to={option.path}><strong>{option.label}</strong><span>Open workspace →</span></Link>)}<Link className="workspace-card" to="/dashboard?workspace=student"><strong>Student learning</strong><span>Open learning dashboard →</span></Link></section><Link to="/onboarding">View role applications</Link></main>;
   return <DashboardPage/>;
 }
 

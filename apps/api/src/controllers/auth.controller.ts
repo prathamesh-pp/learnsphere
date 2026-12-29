@@ -35,6 +35,16 @@ export function createAuthController(config: AppConfig, emailProvider = createEm
     beginMfa: async (request: Request, response: Response, next: NextFunction) => { try { const at = request.authContext!.mfaVerifiedAt?.getTime() ?? 0; const recent = request.authContext!.mfaVerified && Date.now() - at <= config.platformAdminSensitiveMfaMaxAgeSeconds * 1000; response.status(200).json({ data: await identity.beginTotpSetup(request.authContext!.userId, request.authContext!.sessionId, recent) }); } catch (error) { if (error instanceof PrismaInvalidCredentialsError) { response.status(403).json({ error: { code: "MFA_REAUTH_REQUIRED", message: "Recent MFA verification is required to change the MFA factor." } }); return; } next(error); } },
     confirmMfa: async (request: Request, response: Response, next: NextFunction) => { try { const codes = await identity.confirmTotpSetup(request.authContext!.userId, request.authContext!.sessionId, request.body.code); clearSessionCookie(response, config); response.status(200).json({ data: { enabled: true, recoveryCodes: codes } }); } catch (error) { if (error instanceof PrismaInvalidCredentialsError) { response.status(400).json({ error: { code: "MFA_SETUP_INVALID", message: "The MFA setup could not be confirmed." } }); return; } next(error); } },
     mfaStatus: async (request: Request, response: Response, next: NextFunction) => { try { const userId = request.authContext!.userId; response.status(200).json({ data: { enabled: await identity.mfaEnabled(userId), required: await identity.mfaRequired(userId) } }); } catch (error) { next(error); } },
+    reauthenticateMfa: async (request: Request, response: Response, next: NextFunction) => {
+      try {
+        const verifiedAt = await identity.reauthenticateMfa(request.authContext!.userId, request.authContext!.sessionId, request.body);
+        response.status(200).json({ data: { verified: true, verifiedAt } });
+      } catch (error) {
+        if (error instanceof PrismaInvalidCredentialsError) { response.status(403).json({ error: { code: "MFA_VERIFICATION_FAILED", message: "That authenticator or recovery code is invalid, expired, or already used. Try a current code." } }); return; }
+        if (error instanceof PrismaMfaSetupRequiredError) { response.status(403).json({ error: { code: "MFA_SETUP_REQUIRED", message: "Set up an authenticator in Security Settings before continuing." } }); return; }
+        next(error);
+      }
+    },
     disableMfa: async (request: Request, response: Response, next: NextFunction) => {
       try { await identity.disableTotp(request.authContext!.userId, request.body); clearSessionCookie(response, config); response.status(200).json({ data: { enabled: false, sessionsRevoked: true } }); }
       catch (error) {

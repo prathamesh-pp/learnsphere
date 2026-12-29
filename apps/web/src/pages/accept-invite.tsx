@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAcceptInvitationWithPasswordMutation, usePreviewInvitationQuery } from "../services/api";
+import { BrandLogo } from "../components/BrandLogo";
 
 function errorText(error: unknown): string {
   if (typeof error === "object" && error && "data" in error) {
@@ -35,7 +36,7 @@ export function AcceptInvitePage() {
   return (
     <main className="auth-screen">
       <aside className="auth-story">
-        <Link className="brand" to="/"><span className="brand-mark">LS</span> LearnSphere</Link>
+        <Link className="brand" to="/"><BrandLogo /></Link>
         <div>
           <span className="eyebrow">AUTHORIZED INVITATION</span>
           <h2>Activate your<br /><em>organization workspace.</em></h2>
@@ -45,7 +46,7 @@ export function AcceptInvitePage() {
       </aside>
       <section className="auth-form-side">
         <div className="auth-card">
-          <Link className="mobile-auth-brand brand" to="/"><span className="brand-mark">LS</span> LearnSphere</Link>
+          <Link className="mobile-auth-brand brand" to="/"><BrandLogo /></Link>
           <span className="eyebrow">INVITATION</span>
           {token.length < 20 ? (
             <>

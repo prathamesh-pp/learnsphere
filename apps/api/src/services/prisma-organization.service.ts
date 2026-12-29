@@ -249,6 +249,39 @@ export class PrismaOrganizationService {
     return { id: invitation.id, token: rawToken, expiresAt };
   }
 
+  async listInvitations(actorId: string, organizationId: string) {
+    const member = await this.prisma.organizationMembership.findFirst({
+      where: { tenantId: organizationId, userId: actorId, status: "active", organization: { status: "active", kind: { not: "company" } } },
+      include: { roleBindings: { select: { role: true } } },
+    });
+    if (!member || !rolesAllow(member.roleBindings.map((binding) => binding.role), "member.invite")) {
+      throw new PrismaOrganizationError(404, "NOT_FOUND");
+    }
+    const now = new Date();
+    await this.prisma.organizationInvitation.updateMany({ where: { tenantId: organizationId, status: "pending", expiresAt: { lte: now } }, data: { status: "expired" } });
+    const invitations = await this.prisma.organizationInvitation.findMany({
+      where: { tenantId: organizationId },
+      include: { roleBindings: { select: { role: true } } },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+    });
+    return invitations.map((invitation) => ({ id: invitation.id, email: invitation.emailNormalized, roles: invitation.roleBindings.map((binding) => binding.role), status: invitation.status, expiresAt: invitation.expiresAt, createdAt: invitation.createdAt }));
+  }
+
+  async revokeInvitation(actorId: string, organizationId: string, invitationId: string, requestId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const member = await tx.organizationMembership.findFirst({
+        where: { tenantId: organizationId, userId: actorId, status: "active", organization: { status: "active", kind: { not: "company" } } },
+        include: { roleBindings: { select: { role: true } } },
+      });
+      if (!member || !rolesAllow(member.roleBindings.map((binding) => binding.role), "member.invite")) throw new PrismaOrganizationError(404, "NOT_FOUND");
+      const updated = await tx.organizationInvitation.updateMany({ where: { id: invitationId, tenantId: organizationId, status: "pending", expiresAt: { gt: new Date() } }, data: { status: "revoked" } });
+      if (updated.count !== 1) throw new PrismaOrganizationError(404, "INVITATION_NOT_PENDING");
+      await tx.auditEvent.create({ data: { tenantId: organizationId, actorId, action: "organization.invitation.revoked", resourceType: "organizationInvitation", resourceId: invitationId, requestId, metadata: {} } });
+      return { id: invitationId, status: "revoked" };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
   async listMembers(organizationId: string, cursor?: string, limit = 25) {
     const take = Math.min(Math.max(limit, 1), 100);
     const rows = await this.prisma.organizationMembership.findMany({

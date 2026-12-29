@@ -14,6 +14,8 @@ export function createOrganizationRouter(config: AppConfig) {
   router.get("/organizations/:organizationId", requireOrganizationPermission("organization.read", config), controller.get);
   router.patch("/organizations/:organizationId", requireOrganizationPermission("organization.manage", config), validateBody(updateOrganizationSchema), controller.update);
   router.post("/organizations/:organizationId/invitations", requireOrganizationPermission("member.invite", config), validateBody(invitationSchema), controller.invite);
+  router.get("/organizations/:organizationId/invitations", requireOrganizationPermission("member.invite", config), controller.invitations);
+  router.delete("/organizations/:organizationId/invitations/:invitationId", requireOrganizationPermission("member.invite", config), controller.revokeInvitation);
   router.get("/organizations/:organizationId/members", requireOrganizationPermission("organization.members.read", config), validateQuery(memberQuerySchema, controller.members));
   router.patch("/organizations/:organizationId/members/:userId", requireOrganizationPermission("member.manage", config), validateBody(memberRolesSchema), controller.changeRoles);
   router.delete("/organizations/:organizationId/members/:userId", requireOrganizationPermission("member.manage", config), controller.remove);

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useConfirmAccountRecoveryMutation, useLazyCurrentUserQuery, useLoginMutation, useRegisterMutation, useRequestAccountRecoveryMutation } from "../services/api";
+import { BrandLogo } from "../components/BrandLogo";
 
 function errorMessage(error: unknown): string {
   if (typeof error === "object" && error && "data" in error) {
@@ -16,7 +17,7 @@ function errorCode(error: unknown): string | undefined {
 }
 
 function AuthLayout({ children, title, description }: { children: React.ReactNode; title: string; description: string }) {
-  return <main className="auth-screen"><aside className="auth-story"><Link className="brand" to="/"><span className="brand-mark">LS</span> LearnSphere</Link><div><span className="eyebrow">A SPACE TO MOVE FORWARD</span><h2>Make learning<br/><em>part of your momentum.</em></h2><p>Build useful skills, find your people and take your next step with confidence.</p></div><span className="auth-story-foot">Learn with purpose | Grow at your pace</span></aside><section className="auth-form-side"><div className="auth-card"><Link className="mobile-auth-brand brand" to="/"><span className="brand-mark">LS</span> LearnSphere</Link><span className="eyebrow">YOUR LEARNSPHERE ACCOUNT</span><h1>{title}</h1><p className="muted">{description}</p>{children}</div><p className="auth-legal">By continuing, you agree to use LearnSphere responsibly.</p></section></main>;
+  return <main className="auth-screen"><aside className="auth-story"><Link className="brand" to="/"><BrandLogo /></Link><div><span className="eyebrow">A SPACE TO MOVE FORWARD</span><h2>Make learning<br/><em>part of your momentum.</em></h2><p>Build useful skills, find your people and take your next step with confidence.</p></div><span className="auth-story-foot">Learn with purpose | Grow at your pace</span></aside><section className="auth-form-side"><div className="auth-card"><Link className="mobile-auth-brand brand" to="/"><BrandLogo /></Link><span className="eyebrow">YOUR LEARNSPHERE ACCOUNT</span><h1>{title}</h1><p className="muted">{description}</p>{children}</div><p className="auth-legal">By continuing, you agree to use LearnSphere responsibly.</p></section></main>;
 }
 
 export function LoginPage() {

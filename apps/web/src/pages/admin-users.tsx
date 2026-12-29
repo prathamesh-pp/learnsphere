@@ -19,19 +19,6 @@ import {
 
 type AdminTab = "overview" | "users" | "students" | "instructors" | "organizations" | "invitations" | "courses" | "commerce" | "audit" | "settings";
 
-const TABS: { id: AdminTab; label: string }[] = [
-  { id: "overview", label: "Overview" },
-  { id: "users", label: "Users" },
-  { id: "students", label: "Students" },
-  { id: "instructors", label: "Instructors" },
-  { id: "organizations", label: "Organizations" },
-  { id: "invitations", label: "Invitations" },
-  { id: "courses", label: "Courses" },
-  { id: "commerce", label: "Commerce" },
-  { id: "audit", label: "Audit Logs" },
-  { id: "settings", label: "Settings" },
-];
-
 function apiError(err: unknown): string {
   if (typeof err === "object" && err && "data" in err) {
     return (err as { data?: { error?: { message?: string } } }).data?.error?.message ?? "Request failed.";
@@ -40,9 +27,8 @@ function apiError(err: unknown): string {
 }
 
 export function AdminUsersPage() {
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const tab = (params.get("tab") as AdminTab) || "overview";
-  const setTab = (next: AdminTab) => { setUserPage(1); setParams(next === "overview" ? {} : { tab: next }); };
   const [search, setSearch] = useState("");
   const [userPage, setUserPage] = useState(1);
   const [orgSearch, setOrgSearch] = useState("");
@@ -113,19 +99,11 @@ export function AdminUsersPage() {
 
   return (
     <main className="onboarding-page">
-      <header>
+      <header className="workspace-page-heading platform-page-heading">
         <span className="eyebrow">PLATFORM ADMINISTRATION</span>
         <h1>User & Organization Management</h1>
         <p>Manage users, organizations, invitations, plans, support, and audit trails. Legacy role records remain visible but cannot receive active privileges.</p>
       </header>
-
-      <nav className="jobs-subnav" aria-label="Admin sections">
-        {TABS.map((t) => (
-          <button key={t.id} type="button" className={`button ${tab === t.id ? "button-dark" : "button-outline"}`} onClick={() => { setTab(t.id); setNotice(""); }}>
-            {t.label}
-          </button>
-        ))}
-      </nav>
 
       {notice && <p role="status" className="auth-notice">{notice}</p>}
       {devInviteLink && (

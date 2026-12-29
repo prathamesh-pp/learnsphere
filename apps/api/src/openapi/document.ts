@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { acceptInviteWithPasswordSchema, adminCreateOrganizationSchema, adminInviteSchema, adminOrganizationStatusSchema, adminUserStatusSchema, loginSchema, onboardingDecisionSchema, onboardingSubmitSchema, recoveryInitiationSchema, recoveryResetSchema, registrationSchema, totpDisableSchema, totpVerifySchema, updateProfileSchema } from "../validators/auth.validators.js";
+import { acceptInviteWithPasswordSchema, adminCreateOrganizationSchema, adminInviteSchema, adminOrganizationStatusSchema, adminUserStatusSchema, loginSchema, mfaReauthenticateSchema, onboardingDecisionSchema, onboardingSubmitSchema, recoveryInitiationSchema, recoveryResetSchema, registrationSchema, totpDisableSchema, totpVerifySchema, updateProfileSchema } from "../validators/auth.validators.js";
 import { createOrganizationSchema, invitationSchema, acceptInvitationSchema, memberRolesSchema, memberQuerySchema, updateOrganizationSchema } from "../validators/organization.validators.js";
 import { createCourseSchema, updateCourseSchema, createLessonSchema, lessonSchema, sectionSchema, updateSectionSchema, sectionOrderSchema, lessonMoveSchema, lessonOrderSchema, videoProgressSchema, discoveryQuerySchema, cursorQuerySchema, marketplaceQuerySchema } from "../validators/course.validators.js";
 import { uploadGrantSchema } from "../validators/media.validators.js";
@@ -46,6 +46,7 @@ add("post", "/auth/logout", "Revoke the current session", "Authentication", { su
 add("post", "/auth/session/rotate", "Rotate the current session", "Authentication", { success: 204 });
 add("get", "/auth/mfa/totp", "Get TOTP status", "Authentication", { success: 200 });
 add("post", "/auth/mfa/totp/setup", "Begin TOTP setup", "Authentication", { success: 200, rateLimit: "5 requests per 15 minutes per client.", mfa: "Recent MFA reauthentication may be required." });
+add("post", "/auth/mfa/reauthenticate", "Refresh recent MFA verification for the current session", "Authentication", { body: "MfaReauthentication", success: 200, rateLimit: "5 requests per 15 minutes per client.", description: "Requires a valid current TOTP code or unused recovery code. The session verification timestamp is refreshed only after successful factor verification." });
 add("post", "/auth/mfa/totp/confirm", "Confirm TOTP setup", "Authentication", { body: "TotpVerify", success: 200, rateLimit: "5 requests per 15 minutes per client." });
 add("post", "/auth/mfa/totp/disable", "Disable optional TOTP", "Authentication", { body: "TotpDisable", success: 200, rateLimit: "5 requests per 15 minutes per client.", description: "Requires the current password and one valid TOTP or unused recovery code. Revokes all active sessions. Privileged accounts cannot disable MFA." });
 add("get", "/auth/invitations/preview", "Preview an organization invitation", "Authentication", { auth: false, success: 200, rateLimit: "15 requests per 15 minutes per source IP, in this process." });
@@ -90,6 +91,8 @@ add("post", "/organization-invitations/accept", "Accept an organization invitati
 add("get", "/organizations/{organizationId}", "Get an organization", "Organizations", { permission: "organization.read" });
 add("patch", "/organizations/{organizationId}", "Update an organization", "Organizations", { permission: "organization.manage", body: "UpdateOrganization" });
 add("post", "/organizations/{organizationId}/invitations", "Invite a member", "Organizations", { permission: "member.invite", body: "CreateInvitation", success: 201 });
+add("get", "/organizations/{organizationId}/invitations", "List organization invitations", "Organizations", { permission: "member.invite" });
+add("delete", "/organizations/{organizationId}/invitations/{invitationId}", "Revoke a pending organization invitation", "Organizations", { permission: "member.invite" });
 add("get", "/organizations/{organizationId}/members", "List organization members", "Organizations", { permission: "organization.members.read", query: "MemberQuery", description: "Cursor pagination ordered by membership ID. Response data contains items, nextCursor, and hasMore." });
 add("patch", "/organizations/{organizationId}/members/{userId}", "Change member roles", "Organizations", { permission: "member.manage", body: "MemberRoles" });
 add("delete", "/organizations/{organizationId}/members/{userId}", "Remove a member", "Organizations", { permission: "member.manage", success: 204 });
@@ -256,6 +259,7 @@ const zodSchemas: Record<string, z.ZodType> = {
   RecoveryRequest: recoveryInitiationSchema,
   RecoveryConfirm: recoveryResetSchema,
   TotpVerify: totpVerifySchema,
+  MfaReauthentication: mfaReauthenticateSchema,
   TotpDisable: totpDisableSchema,
   AcceptInviteWithPassword: acceptInviteWithPasswordSchema,
   AdminCreateOrganization: adminCreateOrganizationSchema,
@@ -335,6 +339,7 @@ const requestExamples: Record<string, unknown> = {
   RecoveryRequest: { email: "learner@example.test" },
   RecoveryConfirm: { token: "example-only-reset-token-12345", password: "example-only-password-123" },
   TotpVerify: { code: "123456" },
+  MfaReauthentication: { totpCode: "123456" },
   TotpDisable: { password: "example-only-password-123", totpCode: "123456" },
   CreateOrganization: { name: "Sample Academy", slug: "sample-academy", kind: "institution" },
   CreateCourse: { title: "Introduction to Data", slug: "introduction-to-data", shortDescription: "A sample course", description: "Example request only.", category: "Technology", difficulty: "beginner" },

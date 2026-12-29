@@ -92,6 +92,40 @@ export class PrismaIdentityService {
     return { user: { id: user.id, email: user.emailNormalized, displayName: user.displayName }, session };
   }
 
+  async reauthenticateMfa(userId: string, sessionId: string, input: { totpCode?: string; recoveryCode?: string }): Promise<Date> {
+    const now = new Date();
+    const [credential, session] = await Promise.all([
+      this.prisma.userCredential.findUnique({ where: { userId }, select: { mfaEnabled: true, totpSecretEncrypted: true, recoveryCodeHashes: true } }),
+      this.prisma.authSession.findFirst({ where: { id: sessionId, userId, revokedAt: null, expiresAt: { gt: now }, absoluteExpiresAt: { gt: now } }, select: { id: true } }),
+    ]).catch(() => { throw new PrismaIdentityUnavailableError(); });
+    if (!session) throw new PrismaInvalidCredentialsError();
+    if (!credential?.mfaEnabled) throw new PrismaMfaSetupRequiredError();
+
+    let acceptedStep: number | undefined;
+    let acceptedRecoveryHash: string | undefined;
+    if (input.totpCode && credential.totpSecretEncrypted) {
+      acceptedStep = validTotpStep(decryptTotpSecret(credential.totpSecretEncrypted, this.config.mfaEncryptionKey), input.totpCode);
+    } else if (input.recoveryCode) {
+      const hash = sha256(input.recoveryCode.toUpperCase());
+      if (credential.recoveryCodeHashes.includes(hash)) acceptedRecoveryHash = hash;
+    }
+    if (acceptedStep === undefined && !acceptedRecoveryHash) throw new PrismaInvalidCredentialsError();
+
+    await this.prisma.$transaction(async (tx) => {
+      if (acceptedStep !== undefined) {
+        const consumed = await tx.userCredential.updateMany({ where: { userId, mfaEnabled: true, OR: [{ lastTotpStep: null }, { lastTotpStep: { lt: BigInt(acceptedStep) } }] }, data: { lastTotpStep: BigInt(acceptedStep) } });
+        if (consumed.count !== 1) throw new PrismaInvalidCredentialsError();
+      }
+      if (acceptedRecoveryHash) await consumeRecoveryHash(tx, userId, acceptedRecoveryHash);
+      const verified = await tx.authSession.updateMany({ where: { id: sessionId, userId, revokedAt: null, expiresAt: { gt: now }, absoluteExpiresAt: { gt: now } }, data: { mfaVerifiedAt: now } });
+      if (verified.count !== 1) throw new PrismaInvalidCredentialsError();
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }).catch((error: unknown) => {
+      if (error instanceof PrismaInvalidCredentialsError) throw error;
+      throw new PrismaIdentityUnavailableError();
+    });
+    return now;
+  }
+
   async currentUser(userId: string) {
     const now = new Date();
     const [user, grant] = await Promise.all([

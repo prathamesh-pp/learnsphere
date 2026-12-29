@@ -56,6 +56,7 @@ export const updateProfileSchema = z.object({
 }).strict();
 
 export const totpVerifySchema = z.object({ code: z.string().regex(/^\d{6}$/) }).strict();
+export const mfaReauthenticateSchema = z.object({ totpCode: z.string().regex(/^\d{6}$/).optional(), recoveryCode: z.string().min(8).max(32).optional() }).strict().refine((value) => Boolean(value.totpCode) !== Boolean(value.recoveryCode), "Provide one verification code");
 export const totpDisableSchema = z.object({
   password: z.string().min(1).max(128),
   totpCode: z.string().regex(/^\d{6}$/).optional(),
